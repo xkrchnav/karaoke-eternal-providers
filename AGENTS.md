@@ -56,8 +56,10 @@ chosen video into a media folder, where Karaoke Eternal picks it up as a normal 
 | `test/e2e.test.ts` | Real YouTube; skipped unless `E2E=1` or run via `npm run test:e2e`. |
 | `public/icons/` | Served at `/public/*`; used when `ICON_URL` points at this server. |
 | `Dockerfile` | Multi-stage: deps → build → slim runtime with ffmpeg + yt-dlp + PO-token plugin. |
-| `docker-compose.yml` | Karaoke Eternal + provider sharing one media folder. |
+| `docker-compose.yml` | Karaoke Eternal + provider sharing one media folder; ports and image are env-driven. |
+| `QUICKSTART.md` | Five-step Docker-only onboarding; keep it in sync with `docker-compose.yml`. |
 | `.github/workflows/` | CI (typecheck/tests/docker build) and release (multi-arch image to GHCR). |
+| `.github/dependabot.yml` | Weekly npm / Actions / Docker base-image updates. |
 
 ---
 
@@ -124,12 +126,15 @@ npm run test:e2e       # network: real search + real download (needs yt-dlp + ff
 node --import tsx --test test/unit.test.ts   # single file
 
 docker compose up -d --build     # stack: Karaoke Eternal :8080 + provider :3030
+KARAOKE_PORT=8081 PROVIDER_PORT=3031 docker compose up -d   # when host ports are taken
+docker compose pull provider      # when PROVIDER_IMAGE points at a published image
 docker compose logs -f provider
 docker compose down
 docker compose config            # validate compose syntax after editing it
 ```
 
-`make` wrappers exist for the same targets (`make test`, `make docker-up`, …).
+`make` wrappers exist for the same targets (`make test`, `make docker-up`, `make docker-pull`,
+`make release VERSION=v0.1.0`).
 
 ---
 
