@@ -339,6 +339,20 @@ This starts:
 | `karaoke-eternal` (`radrootllc/karaoke-eternal`) | `8080` (`KARAOKE_PORT`) | `./data → /config`, `./media → /mnt/karaoke` |
 | `provider` (this repo) | `3030` (`PROVIDER_PORT`) | `./media → /mnt/karaoke` |
 
+Both folders are **bind mounts into the project directory**, so the stack keeps its state across
+`docker compose down`, `up`, rebuilds and image updates:
+
+| Folder | Holds |
+| --- | --- |
+| `./data` | Karaoke Eternal's SQLite database: admin/user accounts, preferences, media folders, provider entries and the library index. |
+| `./media` | Downloaded songs. The provider writes them here; Karaoke Eternal reads the same folder at `/mnt/karaoke`. |
+
+`docker compose down -v` removes named volumes, not these bind mounts — only deleting the folders
+loses state. Backup = copy `data/` and your media folder. To use an existing library instead of
+`./media`, change the **left** side of both `./media` volume lines to the same absolute host path
+(e.g. `"D:/Karaoke:/mnt/karaoke"`) and leave `/mnt/karaoke` on the right, so both containers keep
+seeing the same path.
+
 **Port already in use?** Both host ports are configurable — nothing else needs to change:
 
 ```bash
@@ -448,15 +462,32 @@ changed it).
 Both containers mount the same host folder at the same path, so a file the provider writes to
 `/mnt/karaoke/Rick Astley - Never Gonna Give You Up.mp4` is exactly what Karaoke Eternal sees.
 
+**This step is mandatory before the first download.** Search works without it, but a finished
+download is then rejected and the provider entry in the queue turns red with:
+
+```
+Downloaded file path is not inside a configured library path:
+/mnt/karaoke/Artist - Title.mp4
+```
+
+Karaoke Eternal only ingests `complete` events whose `path` lies inside a configured media folder.
+The MP4 itself was already written, so after adding the folder and rescanning it appears in the
+library — no re-download needed. Each library is added as its own root folder; Karaoke Eternal
+rejects a folder that contains, or is contained by, one that is already configured.
+
 ### Step 2 — Add the provider
 
 1. Go to **Account → Preferences → Providers**.
 2. Click **Add Provider**.
 3. **Provider URL**: `http://provider:3030`
-   - from another container on the same Compose network, use the service name;
+   - `provider` is the Compose service name and `3030` the port *inside* the container; Karaoke
+     Eternal calls the provider from inside its own container, where `localhost`/`127.0.0.1` is that
+     container itself — using it fails with `Provider is unreachable: fetch failed`;
+   - `PROVIDER_PORT` only changes the host port, so this field stays `http://provider:3030` even when
+     you run with `PROVIDER_PORT=3031`;
    - if the provider runs on your host instead of in Compose, use
      `http://host.docker.internal:3030` (Docker Desktop) or `http://172.17.0.1:3030` (Linux bridge);
-   - the base URL must not contain a path — Karaoke Eternal appends `/api` itself.
+   - the base URL must not contain a path or a trailing slash — Karaoke Eternal appends `/api` itself.
 4. **API key**: paste the value of `API_KEY` from your `.env`. Leave empty only if the provider has no
    key configured (trusted network). Use a key issued for this one server: providers scope downloads
    by key, so servers sharing a key share (and can cancel) each other's downloads.
@@ -471,8 +502,9 @@ Both containers mount the same host folder at the same path, so a file the provi
 2. Results from this provider appear with the YouTube icon next to local ones.
 3. Select one and queue it. Karaoke Eternal calls `fetch` and watches the status stream; the item
    appears in the queue immediately and becomes playable as soon as the download completes.
-4. The finished file is written into the media folder and ingested by the scanner on the next scan,
-   which is when it also becomes a normal library song.
+4. The finished file is written into the media folder; on the `complete` event Karaoke Eternal
+   ingests it (probes the file and adds it to the library) and queues it for the room, so it is
+   playable without waiting for a full library rescan.
 
 Verify end to end from inside the Karaoke Eternal container if something looks wrong:
 
@@ -497,6 +529,9 @@ folder at the same path.
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
+| `Provider is unreachable: fetch failed` when adding the provider | The URL is a *host* address. Karaoke Eternal fetches from inside its container, where `localhost`/`127.0.0.1` is the Karaoke Eternal container itself. | Use `http://provider:3030` — service name plus the container port. `PROVIDER_PORT` only changes the host port, so the field does not change. Confirm with `docker compose exec karaoke-eternal wget -qO- http://provider:3030/api`; `docker compose logs karaoke-eternal \| grep "probing provider"` shows the URL the UI actually submitted. |
+| `Downloaded file path is not inside a configured library path` after a download | Karaoke Eternal has no media folder covering `/mnt/karaoke`, so it refuses to ingest the file. Search works without it. | Add `/mnt/karaoke` in **Account → Preferences → Media Folders**, then rescan. The MP4 is already in `./media`; no re-download needed. |
+| Accounts, preferences or the library are gone after a restart | `./data` (or the mounted media folder) was deleted, or the stack now runs from another directory and mounts a different `./data`. | Keep `./data` and the media folder: both are bind mounts that survive `down`, `up`, rebuilds and `down -v`. Restore them from backup if already deleted. |
 | `YouTube requested a sign-in to prove this client is not a bot` | YouTube's bot check hit your IP/player client. | Start the PO token sidecar (`docker compose --profile pot up -d`), set `YTDLP_PO_TOKEN_PROVIDER_URL=http://pot-provider:4416`, restart the provider. Still failing? Set `YTDLP_PROXY`, or update yt-dlp. This provider will **not** ask you for YouTube account cookies. |
 | `HTTP Error 403: Forbidden` on a specific video | yt-dlp is older than YouTube's current player changes, or the video is region/age restricted. | Update yt-dlp (`docker compose build --no-cache provider`), try another search result, or use a proxy in the right region. |
 | `Requested format is not available` | Format selector too strict for that video. | Lower `MAX_HEIGHT` (e.g. `720`) or set it to `0`; update yt-dlp. |
