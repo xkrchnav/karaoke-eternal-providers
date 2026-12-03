@@ -3,7 +3,9 @@ services:
     image: radrootllc/karaoke-eternal:latest
     container_name: karaoke-eternal
     ports:
-      - "8080:8080"
+      # Host port is configurable so a busy 8080 does not block the stack:
+      #   KARAOKE_PORT=8081 docker compose up -d
+      - "${KARAOKE_PORT:-8080}:8080"
     volumes:
       # Karaoke Eternal database (SQLite, settings).
       - ./data:/config
@@ -13,11 +15,14 @@ services:
     restart: unless-stopped
 
   provider:
+    # Default is a local build (`docker compose up -d --build`). Point this at a
+    # published image to skip the build: PROVIDER_IMAGE=ghcr.io/<owner>/<repo>:latest
+    image: ${PROVIDER_IMAGE:-karaoke-eternal-youtube-provider:local}
     build:
       context: .
     container_name: karaoke-eternal-youtube-provider
     ports:
-      - "3030:3030"
+      - "${PROVIDER_PORT:-3030}:3030"
     environment:
       PORT: 3030
       MEDIA_ROOT: /mnt/karaoke
@@ -42,5 +47,5 @@ services:
     container_name: karaoke-pot-provider
     profiles: ["pot"]
     ports:
-      - "4416:4416"
+      - "${POT_PROVIDER_PORT:-4416}:4416"
     restart: unless-stopped
