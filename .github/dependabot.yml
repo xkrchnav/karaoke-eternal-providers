@@ -28,3 +28,9 @@ updates:
       docker:
         patterns:
           - '*'
+    ignore:
+      # The runtime is pinned to Node 22 LTS (see AGENTS.md § 8); odd and next
+      # majors are not LTS and would silently move the image off it.
+      - dependency-name: node
+        update-types:
+          - version-update:semver-major
