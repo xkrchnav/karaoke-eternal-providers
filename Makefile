@@ -1,4 +1,4 @@
-.PHONY: install dev build start typecheck test test-e2e docker-up docker-down docker-logs clean
+.PHONY: install dev build start typecheck test test-e2e docker-up docker-pull docker-down docker-logs release
 
 install:
 	npm install
@@ -24,11 +24,22 @@ test-e2e:
 docker-up:
 	docker compose up -d --build
 
+# Use the published image instead of a local build (set PROVIDER_IMAGE in .env).
+docker-pull:
+	docker compose pull provider
+	docker compose up -d
+
 docker-down:
 	docker compose down
 
 docker-logs:
 	docker compose logs -f provider
 
+# Tagging is what publishes the multi-arch image to GHCR (see .github/workflows/release.yml).
+release:
+	@test -n "$(VERSION)" || (echo "usage: make release VERSION=v0.1.0" && exit 1)
+	git tag -a "$(VERSION)" -m "$(VERSION)"
+	git push origin "$(VERSION)"
+
 clean:
-	rm -rf dist node_modules .verify
+	rm -rf dist node_modules

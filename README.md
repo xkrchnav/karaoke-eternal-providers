@@ -10,6 +10,9 @@ into the Karaoke Eternal admin UI like any other provider. It is a candidate for
 [bhj/KaraokeEternal-Providers](https://github.com/bhj/KaraokeEternal-Providers) list. This repository
 is an independent implementation; it is not affiliated with Karaoke Eternal, YouTube or yt-dlp.
 
+> **In a hurry?** [QUICKSTART.md](./QUICKSTART.md) is the five-step Docker path — no Node, no yt-dlp,
+> no ffmpeg on your machine.
+
 ---
 
 ## Table of contents
@@ -316,12 +319,37 @@ mkdir -p media data
 docker compose up -d --build
 ```
 
+### Using a published image instead of building
+
+Every tagged release publishes a multi-arch image (`linux/amd64`, `linux/arm64`) to GHCR, so end
+users do not need the source tree at all:
+
+```bash
+PROVIDER_IMAGE=ghcr.io/<owner>/<repo>:latest docker compose pull provider
+PROVIDER_IMAGE=ghcr.io/<owner>/<repo>:latest docker compose up -d
+```
+
+`docker compose pull` is required: with a `build:` section present, `docker compose up` would otherwise
+build locally. Both `docker compose` and `podman compose` understand this file.
+
 This starts:
 
-| Service | Port | Volumes |
+| Service | Host port | Volumes |
 | --- | --- | --- |
-| `karaoke-eternal` (`radrootllc/karaoke-eternal`) | `8080` | `./data → /config`, `./media → /mnt/karaoke` |
-| `provider` (this repo) | `3030` | `./media → /mnt/karaoke` |
+| `karaoke-eternal` (`radrootllc/karaoke-eternal`) | `8080` (`KARAOKE_PORT`) | `./data → /config`, `./media → /mnt/karaoke` |
+| `provider` (this repo) | `3030` (`PROVIDER_PORT`) | `./media → /mnt/karaoke` |
+
+**Port already in use?** Both host ports are configurable — nothing else needs to change:
+
+```bash
+KARAOKE_PORT=8081 PROVIDER_PORT=3031 docker compose up -d
+# or put KARAOKE_PORT=8081 / PROVIDER_PORT=3031 in .env
+```
+
+`docker compose down` stops the stack this file started. The error
+`Bind for 0.0.0.0:8080 failed: port is already allocated` means another container or program owns
+the port: find it with `docker ps --filter publish=8080` (or `netstat -ano | findstr :8080` on
+Windows), stop it, or move Karaoke Eternal to another port as shown above.
 
 Verify the provider:
 
@@ -361,12 +389,55 @@ Notes:
 - **Exposing the provider.** Keep port 3030 on your LAN or set `API_KEY`. The API key travels in a
   header; over plain `http` it is visible to anyone on the network path.
 
+### Releases, CI and distribution
+
+The repository is set up so a tag is the only manual step:
+
+| Workflow | Trigger | What it does |
+| --- | --- | --- |
+| [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) | every push / PR | `npm ci`, typecheck, offline tests, `npm run build`, then builds the Docker image and smoke-tests `/health` and `/api`. |
+| [`.github/workflows/release.yml`](./.github/workflows/release.yml) | tag `v*` | builds `linux/amd64` + `linux/arm64`, pushes to **GHCR**, attaches SBOM + build provenance, and creates a GitHub Release with generated notes. |
+
+Cut a release:
+
+```bash
+git tag -a v0.1.0 -m "v0.1.0"
+git push origin v0.1.0
+```
+
+Resulting image tags: `ghcr.io/<owner>/<repo>:0.1.0`, `:0.1`, `:0`, `:latest` and `:sha-<commit>`.
+`latest` is skipped for pre-release tags (anything with a `-`, e.g. `v0.2.0-rc1`).
+
+**One manual step after the first release:** GHCR packages are private by default. Open the package
+under the repository owner's **Packages** tab → *Package settings* → *Change visibility* → **Public**,
+otherwise `docker pull` needs a `docker login`. (You can also set `packages: write` + a PAT to push,
+but `GITHUB_TOKEN` is enough here.)
+
+Verify a published image without pulling:
+
+```bash
+docker buildx imagetools inspect ghcr.io/<owner>/<repo>:latest
+podman pull ghcr.io/<owner>/<repo>:latest          # podman works the same way
+```
+
+Optional extras that fall out of this setup for free: **Dependabot** (`.github/dependabot.yml`) keeps
+npm, Actions and the Docker base image current; GitHub *Releases* give users a changelog; *Provenance*
+lets `docker buildx imagetools inspect --format '{{json .Provenance}}'` prove which commit built the
+image. To also mirror to Docker Hub, add a second login step with `DOCKERHUB_USERNAME`/`DOCKERHUB_TOKEN`
+secrets and a second image name in `docker/metadata-action`.
+
+**Repository checklist for a public release:** add a description + topics (`karaoke`, `karaoke-eternal`,
+`yt-dlp`, `docker`), enable Discussions if you want support threads, make the GHCR package public, and
+open a PR against [bhj/KaraokeEternal-Providers](https://github.com/bhj/KaraokeEternal-Providers) so the
+provider is listed in the ecosystem.
+
 ---
 
 ## 8. Karaoke Eternal integration
 
 Prerequisite: Karaoke Eternal **v2.1.0 or newer** (the version that introduced providers).
-The Compose setup already runs a compatible server on <http://localhost:8080>.
+The Compose setup already runs a compatible server on <http://localhost:8080> (`KARAOKE_PORT` if you
+changed it).
 
 ### Step 1 — Create the admin account and add the media folder
 
@@ -433,6 +504,7 @@ folder at the same path.
 | Downloads work, but the song never shows in the library | Filename not `Artist - Title`, unsupported codec, or the scanner did not run. | Check the file name in `media/`; run a rescan (`KES_SCAN=all` for the Karaoke Eternal container); make sure the file is an MP4 H.264/AAC. |
 | Provider shows an error/`Unsupported` in Karaoke Eternal | URL unreachable from the Karaoke Eternal container, or wrong base URL. | `docker compose exec karaoke-eternal wget -qO- http://provider:3030/api`. Use the service name, no path, no trailing `/api`. |
 | `401 Unauthorized` | `API_KEY` set in the provider but not (or wrongly) in Karaoke Eternal. | Re-enter the key in the provider's **Connection** section; keys cannot contain spaces. |
+| `Bind for 0.0.0.0:8080 failed: port is already allocated` | Another container or program owns host port 8080 (or 3030). | `docker ps --filter publish=8080` to find it, `docker compose down` for old stacks, or run with `KARAOKE_PORT=8081 PROVIDER_PORT=3031 docker compose up -d`. |
 | `EACCES: permission denied` writing into `/mnt/karaoke` | UID mismatch between the container and the host folder. | Set `PUID`/`PGID` in `.env` to the owner of `./media`, or `chown -R 1000:1000 media`. |
 | Status event `error` with `timed out` | Video too long/big for `DOWNLOAD_TIMEOUT_MS`. | Raise `DOWNLOAD_TIMEOUT_MS`; lower `MAX_HEIGHT`. |
 | Icons missing in the UI | `ICON_URL` is not reachable from the singer's browser. | Keep the default, or point `ICON_URL` at an `https` URL your browsers can load (the provider also serves `/public/icons/youtube.svg`). |
