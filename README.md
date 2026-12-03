@@ -1,5 +1,7 @@
 # Karaoke Eternal YouTube Provider
 
+[![CI](https://github.com/xkrchnav/karaoke-eternal-youtube-provider/actions/workflows/ci.yml/badge.svg)](https://github.com/xkrchnav/karaoke-eternal-youtube-provider/actions/workflows/ci.yml)
+
 A self-hosted [Karaoke Eternal](https://www.karaoke-eternal.com/) **song provider** that searches
 YouTube with [yt-dlp](https://github.com/yt-dlp/yt-dlp) and downloads the matching video into your
 karaoke library as an MP4.
@@ -325,8 +327,8 @@ Every tagged release publishes a multi-arch image (`linux/amd64`, `linux/arm64`)
 users do not need the source tree at all:
 
 ```bash
-PROVIDER_IMAGE=ghcr.io/<owner>/<repo>:latest docker compose pull provider
-PROVIDER_IMAGE=ghcr.io/<owner>/<repo>:latest docker compose up -d
+PROVIDER_IMAGE=ghcr.io/xkrchnav/karaoke-eternal-youtube-provider:latest docker compose pull provider
+PROVIDER_IMAGE=ghcr.io/xkrchnav/karaoke-eternal-youtube-provider:latest docker compose up -d
 ```
 
 `docker compose pull` is required: with a `build:` section present, `docker compose up` would otherwise
@@ -419,7 +421,7 @@ git tag -a v0.1.0 -m "v0.1.0"
 git push origin v0.1.0
 ```
 
-Resulting image tags: `ghcr.io/<owner>/<repo>:0.1.0`, `:0.1`, `:0`, `:latest` and `:sha-<commit>`.
+Resulting image tags: `ghcr.io/xkrchnav/karaoke-eternal-youtube-provider:0.1.0`, `:0.1`, `:0`, `:latest` and `:sha-<commit>`.
 `latest` is skipped for pre-release tags (anything with a `-`, e.g. `v0.2.0-rc1`).
 
 **One manual step after the first release:** GHCR packages are private by default. Open the package
@@ -430,8 +432,8 @@ but `GITHUB_TOKEN` is enough here.)
 Verify a published image without pulling:
 
 ```bash
-docker buildx imagetools inspect ghcr.io/<owner>/<repo>:latest
-podman pull ghcr.io/<owner>/<repo>:latest          # podman works the same way
+docker buildx imagetools inspect ghcr.io/xkrchnav/karaoke-eternal-youtube-provider:latest
+podman pull ghcr.io/xkrchnav/karaoke-eternal-youtube-provider:latest          # podman works the same way
 ```
 
 Optional extras that fall out of this setup for free: **Dependabot** (`.github/dependabot.yml`) keeps

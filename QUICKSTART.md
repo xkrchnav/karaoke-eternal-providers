@@ -6,7 +6,7 @@ are already inside the provider image.
 ## 1. Start it
 
 ```bash
-git clone https://github.com/<owner>/karaoke-eternal-youtube-provider.git
+git clone https://github.com/xkrchnav/karaoke-eternal-youtube-provider.git
 cd karaoke-eternal-youtube-provider
 mkdir media data
 docker compose up -d --build

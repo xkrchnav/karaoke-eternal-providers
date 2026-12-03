@@ -173,10 +173,12 @@ docker compose config            # validate compose syntax after editing it
 
 - CI (`.github/workflows/ci.yml`) runs on every push/PR: typecheck, offline tests, Docker build.
 - Release (`.github/workflows/release.yml`) runs on a `v*` tag: builds `linux/amd64` + `linux/arm64`,
-  pushes to **GHCR** as `ghcr.io/<owner>/<repo>:{latest,<version>,sha-…}` with SBOM + provenance, and
-  publishes a GitHub Release.
+  pushes to **GHCR** as
+  `ghcr.io/xkrchnav/karaoke-eternal-youtube-provider:{latest,<version>,sha-…}` with SBOM + provenance,
+  and publishes a GitHub Release.
 - Local build is the default (`docker compose up -d --build`). To consume a published image, set
-  `PROVIDER_IMAGE=ghcr.io/<owner>/<repo>:latest` in `.env` and run `docker compose pull && docker compose up -d`.
+  `PROVIDER_IMAGE=ghcr.io/xkrchnav/karaoke-eternal-youtube-provider:latest` in `.env` and run
+  `docker compose pull && docker compose up -d`.
 - Never commit registry credentials; CI uses the ephemeral `GITHUB_TOKEN` with `packages: write`.
 
 ---
