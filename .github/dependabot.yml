@@ -1,0 +1,51 @@
+version: 2
+
+updates:
+  - package-ecosystem: npm
+    directory: /providers/youtube
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      npm-youtube:
+        patterns:
+          - '*'
+
+  - package-ecosystem: npm
+    directory: /providers/archive
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      npm-archive:
+        patterns:
+          - '*'
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns:
+          - '*'
+
+  - package-ecosystem: docker
+    directory: /providers/youtube
+    schedule:
+      interval: weekly
+    ignore:
+      # The runtime is pinned to Node 22 LTS (see providers/youtube/AGENTS.md § 8).
+      - dependency-name: node
+        update-types:
+          - version-update:semver-major
+
+  - package-ecosystem: docker
+    directory: /providers/archive
+    schedule:
+      interval: weekly
+    ignore:
+      # The runtime is pinned to Node 22 LTS (see providers/archive/AGENTS.md § 8).
+      - dependency-name: node
+        update-types:
+          - version-update:semver-major

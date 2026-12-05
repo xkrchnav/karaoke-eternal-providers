@@ -1,0 +1,78 @@
+name: karaoke-eternal-stack
+
+# Karaoke Eternal plus both song providers, sharing one media folder.
+#
+#   Karaoke Eternal   http://localhost:${KARAOKE_PORT:-8080}
+#   YouTube provider  http://localhost:${YOUTUBE_PROVIDER_PORT:-3030}
+#   Archive provider  http://localhost:${ARCHIVE_PROVIDER_PORT:-3031}
+#
+# Inside the stack, Karaoke Eternal reaches them at:
+#   http://provider:3030
+#   http://provider-archive:3030
+#
+# By default this file uses the published GHCR images. To build from the
+# providers in this monorepo instead:
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+
+services:
+  karaoke-eternal:
+    image: ${KARAOKE_IMAGE:-radrootllc/karaoke-eternal:latest}
+    container_name: karaoke-eternal
+    ports:
+      - "${KARAOKE_PORT:-8080}:8080"
+    volumes:
+      # Karaoke Eternal database (SQLite, settings, providers, library index).
+      - "${KARAOKE_DATA_DIR:-./data}:/config"
+      # Shared library. Both providers mount the same folder at the same path,
+      # so the paths they report are valid for Karaoke Eternal too.
+      - "${KARAOKE_MEDIA_DIR:-./media}:/mnt/karaoke"
+    restart: unless-stopped
+
+  provider:
+    image: ghcr.io/xkrchnav/karaoke-eternal-youtube-provider:${YOUTUBE_PROVIDER_TAG:-0.1}
+    container_name: karaoke-eternal-youtube-provider
+    ports:
+      - "${YOUTUBE_PROVIDER_PORT:-3030}:3030"
+    environment:
+      PORT: 3030
+      MEDIA_ROOT: /mnt/karaoke
+      API_KEY: ${API_KEY:-}
+      YTDLP_PROXY: ${YTDLP_PROXY:-}
+      YTDLP_COOKIES_FILE: ${YTDLP_COOKIES_FILE:-}
+      YTDLP_PO_TOKEN_PROVIDER_URL: ${YTDLP_PO_TOKEN_PROVIDER_URL:-}
+      MAX_CONCURRENT_DOWNLOADS: ${MAX_CONCURRENT_DOWNLOADS:-2}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      - "${KARAOKE_MEDIA_DIR:-./media}:/mnt/karaoke"
+    user: "${PUID:-1000}:${PGID:-1000}"
+    restart: unless-stopped
+
+  provider-archive:
+    image: ghcr.io/xkrchnav/karaoke-eternal-archive-provider:${ARCHIVE_PROVIDER_TAG:-0.1}
+    container_name: karaoke-eternal-archive-provider
+    ports:
+      - "${ARCHIVE_PROVIDER_PORT:-3031}:3030"
+    environment:
+      PORT: 3030
+      MEDIA_ROOT: /mnt/karaoke
+      ARCHIVE_URLS: ${ARCHIVE_URLS:-https://archive.org/download/ModernRockPopKaraokeCollection1630}
+      API_KEY: ${API_KEY:-}
+      MAX_CONCURRENT_DOWNLOADS: ${MAX_CONCURRENT_DOWNLOADS:-2}
+      CATALOG_TTL_MS: ${CATALOG_TTL_MS:-21600000}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      - "${KARAOKE_MEDIA_DIR:-./media}:/mnt/karaoke"
+    user: "${PUID:-1000}:${PGID:-1000}"
+    restart: unless-stopped
+
+  # Optional: helps the YouTube provider with YouTube's bot checks.
+  # Start with:  docker compose --profile pot up -d
+  # then set YTDLP_PO_TOKEN_PROVIDER_URL=http://pot-provider:4416 in .env and
+  # restart the YouTube provider.
+  pot-provider:
+    image: brainicism/bgutil-ytdlp-pot-provider:latest
+    container_name: karaoke-pot-provider
+    profiles: ["pot"]
+    ports:
+      - "${POT_PROVIDER_PORT:-4416}:4416"
+    restart: unless-stopped

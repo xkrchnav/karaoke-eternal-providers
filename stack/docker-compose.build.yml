@@ -1,0 +1,16 @@
+# Local source build for the stack. Use together with docker-compose.yml:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+#
+# This replaces the published images with locally built ones from this monorepo.
+
+services:
+  provider:
+    image: karaoke-eternal-youtube-provider:local
+    build:
+      context: ../providers/youtube
+
+  provider-archive:
+    image: karaoke-eternal-archive-provider:local
+    build:
+      context: ../providers/archive
