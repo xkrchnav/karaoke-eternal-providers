@@ -1,0 +1,39 @@
+services:
+  karaoke-eternal:
+    image: radrootllc/karaoke-eternal:latest
+    container_name: karaoke-eternal
+    ports:
+      # Host port is configurable so a busy 8080 does not block the stack:
+      #   KARAOKE_PORT=8081 docker compose up -d
+      - "${KARAOKE_PORT:-8080}:8080"
+    volumes:
+      # Karaoke Eternal database (SQLite, settings).
+      - ./data:/config
+      # Shared library. The provider mounts the same folder at the same path,
+      # so the "path" it reports is valid for Karaoke Eternal too.
+      - ./media:/mnt/karaoke
+    restart: unless-stopped
+
+  provider:
+    # Default is a local build (`docker compose up -d --build`). Point this at a
+    # published image to skip the build: PROVIDER_IMAGE=ghcr.io/<owner>/<repo>:latest
+    image: ${PROVIDER_IMAGE:-karaoke-eternal-archive-provider:local}
+    build:
+      context: .
+    container_name: karaoke-eternal-archive-provider
+    ports:
+      - "${PROVIDER_PORT:-3030}:3030"
+    environment:
+      PORT: 3030
+      MEDIA_ROOT: /mnt/karaoke
+      ARCHIVE_URLS: ${ARCHIVE_URLS:-https://archive.org/download/ModernRockPopKaraokeCollection1630}
+      API_KEY: ${API_KEY:-}
+      MAX_CONCURRENT_DOWNLOADS: ${MAX_CONCURRENT_DOWNLOADS:-2}
+      CATALOG_TTL_MS: ${CATALOG_TTL_MS:-21600000}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      - ./media:/mnt/karaoke
+    # Match the UID/GID that owns ./media on the host, e.g. PUID=1000 PGID=1000.
+    # Set to "0:0" if you prefer to run the container as root.
+    user: "${PUID:-1000}:${PGID:-1000}"
+    restart: unless-stopped

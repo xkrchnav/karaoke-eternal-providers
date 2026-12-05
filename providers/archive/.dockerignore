@@ -1,0 +1,14 @@
+node_modules
+dist
+test
+media
+data
+.git
+.github
+.research
+.verify
+.tools
+.npm-cache
+*.log
+.env
+.env.local
