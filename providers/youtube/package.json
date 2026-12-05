@@ -1,0 +1,46 @@
+{
+  "name": "karaoke-eternal-youtube-provider",
+  "version": "0.1.0",
+  "description": "Karaoke Eternal song provider that downloads karaoke videos from YouTube using yt-dlp and ffmpeg.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "main": "dist/index.js",
+  "exports": "./dist/index.js",
+  "files": [
+    "dist",
+    "public",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "karaoke",
+    "karaoke-eternal",
+    "song-provider",
+    "yt-dlp",
+    "youtube",
+    "ffmpeg"
+  ],
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/index.js",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --import tsx --test \"test/**/*.test.ts\"",
+    "test:e2e": "node --import tsx --test test/e2e.test.ts",
+    "docker:up": "docker compose up -d --build",
+    "docker:down": "docker compose down",
+    "docker:logs": "docker compose logs -f provider"
+  },
+  "dependencies": {
+    "express": "^5.1.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}
