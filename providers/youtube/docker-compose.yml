@@ -16,7 +16,8 @@ services:
 
   provider:
     # Default is a local build (`docker compose up -d --build`). Point this at a
-    # published image to skip the build: PROVIDER_IMAGE=ghcr.io/<owner>/<repo>:latest
+    # published image to skip the build:
+    # PROVIDER_IMAGE=ghcr.io/xkrchnav/karaoke-eternal-youtube-provider:latest
     image: ${PROVIDER_IMAGE:-karaoke-eternal-youtube-provider:local}
     build:
       context: .

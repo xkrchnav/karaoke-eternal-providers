@@ -1,5 +1,8 @@
 # AGENTS.md
 
+> This file describes `providers/youtube/`. Repository-wide guidance is in
+> [`../../AGENTS.md`](../../AGENTS.md).
+
 Notes for AI agents and human contributors working on this repository. Read this before changing
 code; it encodes the decisions that are easy to undo by accident.
 
@@ -58,7 +61,7 @@ chosen video into a media folder, where Karaoke Eternal picks it up as a normal 
 | `Dockerfile` | Multi-stage: deps → build → slim runtime with ffmpeg + yt-dlp + PO-token plugin. |
 | `docker-compose.yml` | Karaoke Eternal + provider sharing one media folder; ports and image are env-driven. |
 | `QUICKSTART.md` | Five-step Docker-only onboarding; keep it in sync with `docker-compose.yml`. |
-| `.github/workflows/` | CI (typecheck/tests/docker build) and release (multi-arch image to GHCR). |
+| `../../.github/workflows/` | Repository-level CI (typecheck/tests/docker build) and release (multi-arch images to GHCR). |
 | `.github/dependabot.yml` | Weekly npm / Actions / Docker base-image updates. |
 
 ---
@@ -171,8 +174,8 @@ docker compose config            # validate compose syntax after editing it
 
 ## 9. Releases and images
 
-- CI (`.github/workflows/ci.yml`) runs on every push/PR: typecheck, offline tests, Docker build.
-- Release (`.github/workflows/release.yml`) runs on a `v*` tag: builds `linux/amd64` + `linux/arm64`,
+- CI (`../../.github/workflows/ci.yml`) runs on every push/PR: typecheck, offline tests, Docker build.
+- Release (`../../.github/workflows/release.yml`) runs on a `v*` tag: builds `linux/amd64` + `linux/arm64`,
   pushes to **GHCR** as
   `ghcr.io/xkrchnav/karaoke-eternal-youtube-provider:{latest,<version>,sha-…}` with SBOM + provenance,
   and publishes a GitHub Release.

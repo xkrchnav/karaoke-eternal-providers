@@ -25,6 +25,7 @@ Prerequisites: Docker + Docker Compose v2 and network access to GHCR and the ups
 ```bash
 cd stack
 cp .env.example .env
+mkdir -p data media
 docker compose up -d
 docker compose ps
 ```

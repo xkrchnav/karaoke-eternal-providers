@@ -21,6 +21,7 @@ one shared karaoke library.
 > git clone https://github.com/xkrchnav/karaoke-eternal-providers.git
 > cd karaoke-eternal-providers/stack
 > cp .env.example .env
+> mkdir -p data media
 > docker compose up -d
 > ```
 >
@@ -70,6 +71,7 @@ one shared karaoke library.
 git clone https://github.com/xkrchnav/karaoke-eternal-providers.git
 cd karaoke-eternal-providers/stack
 cp .env.example .env
+mkdir -p data media
 docker compose up -d
 docker compose ps
 ```

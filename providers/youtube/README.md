@@ -1,6 +1,6 @@
 # Karaoke Eternal YouTube Provider
 
-[![CI](https://github.com/xkrchnav/karaoke-eternal-youtube-provider/actions/workflows/ci.yml/badge.svg)](https://github.com/xkrchnav/karaoke-eternal-youtube-provider/actions/workflows/ci.yml)
+[![CI](https://github.com/xkrchnav/karaoke-eternal-providers/actions/workflows/ci.yml/badge.svg)](https://github.com/xkrchnav/karaoke-eternal-providers/actions/workflows/ci.yml)
 
 A self-hosted [Karaoke Eternal](https://www.karaoke-eternal.com/) **song provider** that searches
 YouTube with [yt-dlp](https://github.com/yt-dlp/yt-dlp) and downloads the matching video into your
@@ -9,8 +9,11 @@ karaoke library as an MP4.
 It implements the official **Karaoke Eternal Song Provider API** (`auth` v0, `song` v0), the same
 contract as [bhj/reference-provider-song](https://github.com/bhj/reference-provider-song), so it plugs
 into the Karaoke Eternal admin UI like any other provider. It is a candidate for the
-[bhj/KaraokeEternal-Providers](https://github.com/bhj/KaraokeEternal-Providers) list. This repository
+[bhj/KaraokeEternal-Providers](https://github.com/bhj/KaraokeEternal-Providers) list. This provider
 is an independent implementation; it is not affiliated with Karaoke Eternal, YouTube or yt-dlp.
+
+> This provider is part of the [karaoke-eternal-providers](https://github.com/xkrchnav/karaoke-eternal-providers) monorepo. Use the
+> [stack](https://github.com/xkrchnav/karaoke-eternal-providers/tree/main/stack) to run it together with Karaoke Eternal and the archive.org provider.
 
 > **In a hurry?** [QUICKSTART.md](./QUICKSTART.md) is the five-step Docker path — no Node, no yt-dlp,
 > no ffmpeg on your machine.
@@ -98,8 +101,8 @@ ffmpeg -version
 ## 3. Local development
 
 ```bash
-git clone <your-fork-url> karaoke-eternal-youtube-provider
-cd karaoke-eternal-youtube-provider
+git clone https://github.com/xkrchnav/karaoke-eternal-providers.git
+cd karaoke-eternal-providers/providers/youtube
 npm install
 ```
 
@@ -411,8 +414,8 @@ The repository is set up so a tag is the only manual step:
 
 | Workflow | Trigger | What it does |
 | --- | --- | --- |
-| [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) | every push / PR | `npm ci`, typecheck, offline tests, `npm run build`, then builds the Docker image and smoke-tests `/health` and `/api`. |
-| [`.github/workflows/release.yml`](./.github/workflows/release.yml) | tag `v*` | builds `linux/amd64` + `linux/arm64`, pushes to **GHCR**, attaches SBOM + build provenance, and creates a GitHub Release with generated notes. |
+| [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) | every push / PR | `npm ci`, typecheck, offline tests, `npm run build`, then builds the Docker image and smoke-tests `/health` and `/api`. |
+| [`.github/workflows/release.yml`](../../.github/workflows/release.yml) | tag `v*` | builds `linux/amd64` + `linux/arm64`, pushes to **GHCR**, attaches SBOM + build provenance, and creates a GitHub Release with generated notes. |
 
 Cut a release:
 

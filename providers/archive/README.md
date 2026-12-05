@@ -1,13 +1,18 @@
 # Karaoke Eternal Archive.org Provider
 
+[![CI](https://github.com/xkrchnav/karaoke-eternal-providers/actions/workflows/ci.yml/badge.svg)](https://github.com/xkrchnav/karaoke-eternal-providers/actions/workflows/ci.yml)
+
 A self-hosted [Karaoke Eternal](https://www.karaoke-eternal.com/) **song provider** that searches
 [archive.org](https://archive.org/) collections and downloads the matching **MP3+G** karaoke song —
 the `.mp3` audio file plus its `.cdg` lyric file — into your karaoke library.
 
 It implements the official **Karaoke Eternal Song Provider API** (`auth` v0, `song` v0), the same
 contract as [bhj/reference-provider-song](https://github.com/bhj/reference-provider-song), so it
-plugs into the Karaoke Eternal admin UI like any other provider. This repository is an independent
+plugs into the Karaoke Eternal admin UI like any other provider. This provider is an independent
 implementation; it is not affiliated with Karaoke Eternal, RadRoot LLC or the Internet Archive.
+
+> This provider is part of the [karaoke-eternal-providers](https://github.com/xkrchnav/karaoke-eternal-providers) monorepo. Use the
+> [stack](https://github.com/xkrchnav/karaoke-eternal-providers/tree/main/stack) to run it together with Karaoke Eternal and the YouTube provider.
 
 > **In a hurry?** [QUICKSTART.md](./QUICKSTART.md) is the five-step Docker path.
 
@@ -96,8 +101,8 @@ node --version     # v22.x or newer
 ## 3. Local development
 
 ```bash
-git clone <your-fork-url> karaoke-eternal-archive-provider
-cd karaoke-eternal-archive-provider
+git clone https://github.com/xkrchnav/karaoke-eternal-providers.git
+cd karaoke-eternal-providers/providers/archive
 npm install
 ```
 
@@ -436,8 +441,8 @@ Notes:
 
 | Workflow | Trigger | What it does |
 | --- | --- | --- |
-| [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) | every push / PR | `npm ci`, typecheck, offline tests, `npm run build`, then builds the Docker image and smoke-tests `/health` and `/api`. |
-| [`.github/workflows/release.yml`](./.github/workflows/release.yml) | tag `v*` | builds `linux/amd64` + `linux/arm64`, pushes to **GHCR**, attaches SBOM + build provenance, and creates a GitHub Release with generated notes. |
+| [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) | every push / PR | `npm ci`, typecheck, offline tests, `npm run build`, then builds the Docker image and smoke-tests `/health` and `/api`. |
+| [`.github/workflows/release.yml`](../../.github/workflows/release.yml) | tag `v*` | builds `linux/amd64` + `linux/arm64`, pushes to **GHCR**, attaches SBOM + build provenance, and creates a GitHub Release with generated notes. |
 
 Cut a release:
 
@@ -446,7 +451,7 @@ git tag -a v0.1.0 -m "v0.1.0"
 git push origin v0.1.0
 ```
 
-Resulting image tags: `ghcr.io/<owner>/<repo>:0.1.0`, `:0.1`, `:0`, `:latest` and `:sha-<commit>`.
+Resulting image tags: `ghcr.io/xkrchnav/karaoke-eternal-archive-provider:0.1.0`, `:0.1`, `:0`, `:latest` and `:sha-<commit>`.
 `latest` is skipped for pre-release tags (anything with a `-`, e.g. `v0.2.0-rc1`).
 
 **One manual step after the first release:** GHCR packages are private by default. Open the package

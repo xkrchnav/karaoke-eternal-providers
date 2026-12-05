@@ -6,8 +6,8 @@ is a small Node.js image that talks to archive.org over HTTPS.
 ## 1. Start it
 
 ```bash
-git clone <your-fork-url> karaoke-eternal-archive-provider
-cd karaoke-eternal-archive-provider
+git clone https://github.com/xkrchnav/karaoke-eternal-providers.git
+cd karaoke-eternal-providers/providers/archive
 mkdir media data
 docker compose up -d --build
 ```
