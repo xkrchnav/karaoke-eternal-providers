@@ -75,8 +75,8 @@ docker compose exec karaoke-eternal wget -qO- http://provider:3030/api
 # {"name":"Archive.org Karaoke","auth":{"versions":[0]},"types":{"song":{"versions":[0]}}}
 ```
 
-The provider indexes the default collection (1,630 songs) in the background at startup; `/health`
-shows how many are ready:
+The provider indexes the default collection (1,633 MP3+G pairs) in the background at startup;
+`/health` shows how many are ready:
 
 ```bash
 curl -s http://127.0.0.1:3030/health
