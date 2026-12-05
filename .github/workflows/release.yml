@@ -94,11 +94,12 @@ jobs:
           if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
             exit 0
           fi
+          VERSION="${GITHUB_REF_NAME#v}"
           cat > notes.md <<EOF
           Container images (linux/amd64, linux/arm64):
 
-          - \`ghcr.io/${OWNER,,}/karaoke-eternal-youtube-provider:${GITHUB_REF_NAME}\`
-          - \`ghcr.io/${OWNER,,}/karaoke-eternal-archive-provider:${GITHUB_REF_NAME}\`
+          - \`ghcr.io/${OWNER,,}/karaoke-eternal-youtube-provider:${VERSION}\`
+          - \`ghcr.io/${OWNER,,}/karaoke-eternal-archive-provider:${VERSION}\`
 
           Also published as \`0\`, \`0.1\`, \`latest\` (for stable tags) and \`sha-<commit>\`.
           EOF
