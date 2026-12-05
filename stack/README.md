@@ -32,9 +32,9 @@ docker compose ps
 
 Open <http://localhost:8080>, create the admin account, then configure the providers (below).
 
-> **First release:** GHCR packages are private until you make them public under the repository
-> owner's **Packages** tab → package → *Package settings* → *Change visibility* → **Public**. Until
-> then use the local build below, or `docker login ghcr.io`.
+> The `0.1` provider images are public. If a pull is denied for a later tag, open that package under
+> the repository owner's **Packages** tab → *Package settings* → *Change visibility* → **Public**, or
+> run `docker login ghcr.io`. The local build below works without GHCR.
 
 ## Local source build
 

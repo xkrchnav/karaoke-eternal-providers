@@ -454,9 +454,9 @@ git push origin v0.1.0
 Resulting image tags: `ghcr.io/xkrchnav/karaoke-eternal-archive-provider:0.1.0`, `:0.1`, `:0`, `:latest` and `:sha-<commit>`.
 `latest` is skipped for pre-release tags (anything with a `-`, e.g. `v0.2.0-rc1`).
 
-**One manual step after the first release:** GHCR packages are private by default. Open the package
-under the repository owner's **Packages** tab → *Package settings* → *Change visibility* → **Public**,
-otherwise `docker pull` needs a `docker login`.
+**GHCR visibility:** the `v0.1.0` images are public. If a future package is private, open it under the
+repository owner's **Packages** tab → *Package settings* → *Change visibility* → **Public**, otherwise
+`docker pull` needs a `docker login`.
 
 ---
 

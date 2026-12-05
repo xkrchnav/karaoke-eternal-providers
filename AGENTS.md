@@ -68,5 +68,5 @@ E2E tests hit the network and are opt-in per provider: `cd providers/<name> && n
 | GitHub Actions does not run a workflow | Only root `.github/workflows/` is executed. Provider folders must not rely on their old nested workflows; the monorepo root owns CI and releases. |
 | Docker build fails with "package-lock not found" | The build context is `providers/<name>`, not the repository root. Keep each Dockerfile relative to its provider folder. |
 | Stack pulls old code | `stack/docker-compose.yml` uses published images. Use `docker-compose.build.yml` for local source builds. |
-| GHCR pull is denied | The package is private. Make it public in the package settings after the first release. |
+| GHCR pull is denied | The package is private. Make it public in the package settings. |
 | Provider tests accidentally hit the network | `npm test` must stay offline; real upstream tests are `npm run test:e2e` only. |

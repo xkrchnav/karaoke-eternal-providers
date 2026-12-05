@@ -158,9 +158,9 @@ both providers, pushes the images with SBOM and provenance, and creates one GitH
 The stack pins the `0.1` image tags by default; set `YOUTUBE_PROVIDER_TAG` / `ARCHIVE_PROVIDER_TAG`
 in `stack/.env` to move to another release.
 
-**After the first release**, GHCR packages are private by default. Open the package under the
-repository owner's **Packages** tab → *Package settings* → *Change visibility* → **Public** for
-both images, otherwise `docker pull` needs a login.
+The `v0.1.0` images are public. If a later package is private, open it under the repository owner's
+**Packages** tab → *Package settings* → *Change visibility* → **Public** for both images, otherwise
+`docker pull` needs a login.
 
 ## Repository layout
 
