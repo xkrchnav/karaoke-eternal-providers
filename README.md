@@ -51,7 +51,7 @@ one shared karaoke library.
 - **One place to change shared behaviour.** Both providers speak the same wire contract, use the same
   Express/TypeScript setup and need the same Docker/CI conventions. A fix to one usually applies to
   the other.
-- **One release builds both images.** Tagging `v0.1.0` publishes the YouTube and archive.org images
+- **One release builds both images.** Tagging `v0.1.1` publishes the YouTube and archive.org images
   together, so the stack can pin matching versions.
 - **The stack is first-class.** `stack/` composes the published images; users do not need to build any
   provider source to get a karaoke server.
@@ -142,15 +142,15 @@ The provider-specific details, configuration tables and troubleshooting live in
 Both images are published to **GitHub Container Registry**:
 
 ```text
-ghcr.io/xkrchnav/karaoke-eternal-youtube-provider:{0.1.0, 0.1, 0, latest, sha-…}
-ghcr.io/xkrchnav/karaoke-eternal-archive-provider:{0.1.0, 0.1, 0, latest, sha-…}
+ghcr.io/xkrchnav/karaoke-eternal-youtube-provider:{0.1.1, 0.1, 0, latest, sha-…}
+ghcr.io/xkrchnav/karaoke-eternal-archive-provider:{0.1.1, 0.1, 0, latest, sha-…}
 ```
 
 Cut a release:
 
 ```bash
-git tag -a v0.1.0 -m "v0.1.0"
-git push origin v0.1.0
+git tag -a v0.1.1 -m "v0.1.1"
+git push origin v0.1.1
 ```
 
 The [release workflow](./.github/workflows/release.yml) builds `linux/amd64` + `linux/arm64` for
@@ -158,7 +158,7 @@ both providers, pushes the images with SBOM and provenance, and creates one GitH
 The stack pins the `0.1` image tags by default; set `YOUTUBE_PROVIDER_TAG` / `ARCHIVE_PROVIDER_TAG`
 in `stack/.env` to move to another release.
 
-The `v0.1.0` images are public. If a later package is private, open it under the repository owner's
+The `v0.1.1` images are public. If a later package is private, open it under the repository owner's
 **Packages** tab → *Package settings* → *Change visibility* → **Public** for both images, otherwise
 `docker pull` needs a login.
 

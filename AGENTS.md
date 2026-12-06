@@ -62,7 +62,7 @@ E2E tests hit the network and are opt-in per provider: `cd providers/<name> && n
 ## Release process
 
 1. Ensure `main` is green in CI.
-2. `git tag -a v0.1.0 -m "v0.1.0" && git push origin v0.1.0`.
+2. `git tag -a v0.1.1 -m "v0.1.1" && git push origin v0.1.1`.
 3. The release workflow builds `linux/amd64` + `linux/arm64` for both providers and creates one
    GitHub Release.
 4. Make both GHCR packages public the first time (Packages → package → settings → visibility).
