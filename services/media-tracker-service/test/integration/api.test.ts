@@ -274,6 +274,28 @@ test('unknown units and rescan validation answer with the right status', async (
   assert.equal(rescan.status, 202);
 });
 
+test('artist suggestions are exposed to the approval UI', async (t) => {
+  const h = await setup();
+  t.after(() => h.close());
+
+  await writeMediaFile(path.join(h.root, 'media'), 'Zed - Song.mp4', 'video-bytes');
+  await h.service.runScan();
+  h.repository.recordArtistApproval('alpha', 'Alpha', new Date().toISOString());
+
+  const cookie = await login(h);
+  const response = await fetch(`${h.baseUrl}/admin/api/artists`, { headers: { cookie } });
+  assert.equal(response.status, 200);
+  const payload = await json<{ artists: Array<{ name: string; key: string; known: boolean }> }>(
+    response,
+  );
+  assert.deepEqual(
+    payload.artists.map((artist) => artist.name),
+    ['Alpha', 'Zed'],
+  );
+  assert.equal(payload.artists[0]?.known, true);
+  assert.equal(payload.artists[1]?.key, 'zed');
+});
+
 test('the admin SPA fallback serves index.html and missing assets 404', async (t) => {
   const h = await setup();
   t.after(() => h.close());

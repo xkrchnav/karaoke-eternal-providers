@@ -283,6 +283,11 @@ export function createAdminRoutes(options: AdminRoutesOptions): ExpressRouter {
 
   // --- Known artists / settings -------------------------------------------
 
+  /** Alphabetical suggestions for the approval autocomplete (known + library + queue). */
+  router.get('/artists', (_request, response) => {
+    response.status(200).json({ artists: curation.listArtistSuggestions() });
+  });
+
   router.get('/known-artists', (_request, response) => {
     response.status(200).json({ artists: curation.listKnownArtists() });
   });

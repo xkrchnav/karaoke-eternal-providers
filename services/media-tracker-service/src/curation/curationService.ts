@@ -24,6 +24,7 @@ import { absolutePathFromRelative } from '../scanner/pathUtils.js';
 import type {
   AppliedRename,
   ApproveResult,
+  ArtistSuggestion,
   Config,
   CurationDecision,
   CurationItem,
@@ -295,6 +296,11 @@ export class CurationService {
     return this.#repository.listKnownArtists();
   }
 
+  /** Alphabetical artist names (known + library + queue) for the approval autocomplete. */
+  listArtistSuggestions(): ArtistSuggestion[] {
+    return this.#repository.listArtistSuggestions();
+  }
+
   deleteKnownArtist(id: number): void {
     const deleted = this.#repository.deleteKnownArtist(id);
     if (!deleted) throw notFound(`known artist ${id} does not exist`);
@@ -326,10 +332,26 @@ export class CurationService {
       throw conflict('cannot approve a pair whose sidecar is missing');
     }
 
-    const artist = decision.artist.trim();
+    const requestedArtist = decision.artist.trim();
     const title = decision.title.trim();
-    if (artist === '' || title === '') {
+    if (requestedArtist === '' || title === '') {
       throw new AppError(400, 'artist and title are required');
+    }
+
+    // Re-use the canonical spelling when this normalized artist was approved
+    // before, so "THE BEATLES" and "The Beatles" do not create two known-artist
+    // entries (or two different filename spellings). Typos are prevented by the
+    // admin UI's suggestion list; this is the server-side duplicate check.
+    const requestedArtistKey = normalizeLookupKey(requestedArtist);
+    const knownArtist =
+      requestedArtistKey === '' ? null : this.#repository.findKnownArtistByKey(requestedArtistKey);
+    const artist = knownArtist?.displayArtist ?? requestedArtist;
+    if (knownArtist !== null && artist !== requestedArtist) {
+      this.#logger.info('using the existing artist spelling for the approval', {
+        queueId,
+        requestedArtist,
+        canonicalArtist: artist,
+      });
     }
 
     let plan: CuratedRenamePlan;

@@ -17,7 +17,10 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { createLogger } from '../logger.js';
 import type { Logger } from '../logger.js';
+import { normalizeLookupKey } from '../normalize.js';
+import { compareIgnoreCase } from '../scanner/pathUtils.js';
 import type {
+  ArtistSuggestion,
   CurationItem,
   CurationListQuery,
   CurationPage,
@@ -60,6 +63,8 @@ import {
   mapUnitRow,
   normalizeRelPaths,
   parseRelPaths,
+  requiredNumber,
+  requiredString,
   serializeRelPaths,
   toRowId,
 } from './rows.js';
@@ -404,6 +409,23 @@ export function openTrackerRepository(options: OpenTrackerRepositoryOptions): Tr
     `SELECT COUNT(*) AS count FROM curation_queue WHERE status IN (${statuses.map(() => '?').join(', ')})`;
   const knownArtists = db.prepare(`${SELECT_KNOWN_ARTIST_SQL} ORDER BY display_artist COLLATE NOCASE`);
   const knownArtistByKey = db.prepare(`${SELECT_KNOWN_ARTIST_SQL} WHERE artist_key = ?`);
+  // Priority: known artists (canonical casing) > approved > current > original >
+  // proposed. The first row per normalized key wins in `listArtistSuggestions`.
+  const artistSuggestionRows = db.prepare(`
+    SELECT display_artist AS name, 0 AS priority FROM known_artists
+    UNION ALL
+    SELECT approved_artist AS name, 1 AS priority
+      FROM curation_queue WHERE approved_artist IS NOT NULL AND TRIM(approved_artist) <> ''
+    UNION ALL
+    SELECT current_artist AS name, 2 AS priority
+      FROM tracked_media WHERE current_artist IS NOT NULL AND TRIM(current_artist) <> ''
+    UNION ALL
+    SELECT original_artist AS name, 3 AS priority
+      FROM tracked_media WHERE original_artist IS NOT NULL AND TRIM(original_artist) <> ''
+    UNION ALL
+    SELECT proposed_artist AS name, 4 AS priority
+      FROM curation_queue WHERE proposed_artist IS NOT NULL AND TRIM(proposed_artist) <> ''
+  `);
   const recordArtistApprovalStatement = db.prepare(`
     INSERT INTO known_artists (artist_key, display_artist, first_approved_at, approve_count)
     VALUES (?, ?, ?, 1)
@@ -779,6 +801,41 @@ export function openTrackerRepository(options: OpenTrackerRepositoryOptions): Tr
     deleteKnownArtist(id: number): boolean {
       const result = deleteKnownArtistStatement.run(id);
       return Number(result.changes) > 0;
+    },
+
+    listArtistSuggestions(): ArtistSuggestion[] {
+      const rows = artistSuggestionRows.all() as SqlRow[];
+      const byKey = new Map<string, { name: string; priority: number }>();
+
+      for (const row of rows) {
+        const name = requiredString(row, 'name').trim();
+        if (name === '') continue;
+        const priority = requiredNumber(row, 'priority');
+        const key = normalizeLookupKey(name);
+        if (key === '') continue;
+
+        const existing = byKey.get(key);
+        if (existing === undefined || priority < existing.priority) {
+          byKey.set(key, { name, priority });
+          continue;
+        }
+        if (priority === existing.priority) {
+          const comparison = compareIgnoreCase(name, existing.name);
+          // Deterministic tie-break: prefer the exact-string ordering when two
+          // spellings only differ by case.
+          if (comparison < 0 || (comparison === 0 && name < existing.name)) {
+            byKey.set(key, { name, priority });
+          }
+        }
+      }
+
+      return [...byKey.entries()]
+        .map(([key, value]) => ({ name: value.name, key, known: value.priority === 0 }))
+        .sort(
+          (left, right) =>
+            compareIgnoreCase(left.name, right.name) ||
+            (left.name < right.name ? -1 : left.name > right.name ? 1 : 0),
+        );
     },
 
     acquireLock(

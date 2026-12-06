@@ -383,6 +383,91 @@ test('a failed auto-approval falls back to pending with a note', async (t) => {
   assert.match(item.notes ?? '', /auto-approval failed/);
 });
 
+test('approval reuses an existing artist spelling instead of creating a duplicate', async (t) => {
+  const s = await setup();
+  t.after(() => s.cleanup());
+
+  s.repository.recordArtistApproval('artist', 'The Artist', new Date().toISOString());
+
+  const { unit, trackedMediaId } = seedUnit(s.repository, {
+    primaryRelPath: 'old.mp3',
+    primaryContent: 'audio',
+  });
+  await materializeUnit(s.mediaRoot, s.repository, trackedMediaId);
+  const queue = await s.curation.enqueueNewUnit(unit, 'Artist', 'Song');
+
+  const result = await s.curation.approve(
+    queue.queueId,
+    { artist: 'THE ARTIST', title: 'Song' },
+    'admin',
+  );
+
+  assert.equal(result.item.approvedArtist, 'The Artist');
+  assert.equal(result.item.approvedFilename, 'The Artist - Song.mp3');
+  assert.equal(s.repository.listKnownArtists().length, 1);
+  assert.equal(s.repository.findKnownArtistByKey('artist')?.approveCount, 2);
+});
+
+test('the artist suggestion list combines known, approved, current and proposed names', async (t) => {
+  const s = await setup();
+  t.after(() => s.cleanup());
+
+  s.repository.recordArtistApproval('beta', 'Beta', new Date().toISOString());
+  s.repository.recordArtistApproval('the beatles', 'The Beatles', new Date().toISOString());
+
+  const first = seedUnit(s.repository, {
+    primaryRelPath: 'a.mp3',
+    artist: 'alpha',
+    title: 'A',
+  }).unit;
+  seedUnit(s.repository, {
+    primaryRelPath: 'b.mp3',
+    artist: 'Alpha',
+    title: 'B',
+  });
+  const gamma = seedUnit(s.repository, {
+    primaryRelPath: 'c.mp3',
+    artist: 'Gamma',
+    title: 'C',
+  }).unit;
+
+  const approvedQueueId = s.repository.insertCuration({
+    trackedMediaId: first.id,
+    status: 'approved',
+    proposedArtist: 'proposed name',
+    proposedTitle: 'A',
+    autoApprovalReason: null,
+    notes: null,
+    reviewedBy: 'admin',
+    reviewedAt: new Date().toISOString(),
+  });
+  s.repository.updateCuration(approvedQueueId, {
+    approvedArtist: 'Delta',
+    approvedTitle: 'A',
+  });
+  s.repository.insertCuration({
+    trackedMediaId: gamma.id,
+    status: 'pending',
+    proposedArtist: 'Epsilon',
+    proposedTitle: 'C',
+    autoApprovalReason: null,
+    notes: null,
+    reviewedBy: null,
+    reviewedAt: null,
+  });
+
+  const suggestions = s.curation.listArtistSuggestions();
+  assert.deepEqual(
+    suggestions.map((suggestion) => suggestion.name),
+    ['Alpha', 'Beta', 'Delta', 'Epsilon', 'Gamma', 'proposed name', 'The Beatles'],
+  );
+  assert.deepEqual(
+    suggestions.filter((suggestion) => suggestion.known).map((suggestion) => suggestion.name),
+    ['Beta', 'The Beatles'],
+  );
+  assert.equal(new Set(suggestions.map((suggestion) => suggestion.key)).size, suggestions.length);
+});
+
 test('known artists can be deleted', async (t) => {
   const s = await setup();
   t.after(() => s.cleanup());

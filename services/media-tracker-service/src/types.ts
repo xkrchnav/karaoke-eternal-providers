@@ -439,6 +439,19 @@ export interface KnownArtistRecord {
   approveCount: number;
 }
 
+/**
+ * One artist suggestion for the approval UI. It combines the known-artist table
+ * with artist names already present in the library and curation queue.
+ */
+export interface ArtistSuggestion {
+  /** Display name to insert into the input (known-artist casing wins). */
+  name: string;
+  /** Normalized key, used by the SPA to detect duplicate spellings. */
+  key: string;
+  /** True when the artist has been approved before (auto-approval candidate). */
+  known: boolean;
+}
+
 export interface CurationListQuery {
   page?: number;
   pageSize?: number;
@@ -509,6 +522,8 @@ export interface TrackerRepository {
   /** Inserts the artist or increments `approve_count`; display casing is kept from the first approval. */
   recordArtistApproval(artistKey: string, displayArtist: string, approvedAt: string): void;
   deleteKnownArtist(id: number): boolean;
+  /** Alphabetical, de-duplicated artist names for the approval autocomplete. */
+  listArtistSuggestions(): ArtistSuggestion[];
 
   // Advisory locks ----------------------------------------------------------
   /** Returns `false` when a live (unexpired) lock is held by someone else. */
