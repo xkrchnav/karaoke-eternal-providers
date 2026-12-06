@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { AuthService, readCookie } from '../../src/auth/authService.js';
+import { signSessionToken, verifySessionToken } from '../../src/auth/jwt.js';
+import { hashPassword, verifyPassword } from '../../src/auth/password.js';
+import { loadConfig } from '../../src/config.js';
+
+const SECRET = 'x'.repeat(48);
+
+test('argon2id hashes verify the right password only', async () => {
+  const hash = await hashPassword('correct horse battery staple');
+  assert.equal(hash.startsWith('$argon2id$'), true);
+  assert.equal(await verifyPassword(hash, 'correct horse battery staple'), true);
+  assert.equal(await verifyPassword(hash, 'wrong password'), false);
+  assert.equal(await verifyPassword('not-a-hash', 'anything'), false);
+});
+
+test('hashPassword enforces the minimum length', async () => {
+  await assert.rejects(hashPassword('short'), /at least 8 characters/);
+});
+
+test('JWT round-trip verifies the signature and expiry', () => {
+  const now = 1_700_000_000_000;
+  const token = signSessionToken(SECRET, 'admin', 60_000, now);
+  const payload = verifySessionToken(SECRET, token, now + 1_000);
+
+  assert.equal(payload?.sub, 'admin');
+  assert.equal(payload?.exp, Math.floor((now + 60_000) / 1000));
+  assert.equal(verifySessionToken(SECRET, token, now + 61_000), null);
+  assert.equal(verifySessionToken('y'.repeat(48), token, now), null);
+});
+
+test('JWT rejects tampering, wrong algorithms and garbage', () => {
+  const now = 1_700_000_000_000;
+  const token = signSessionToken(SECRET, 'admin', 60_000, now);
+  const [header, payload, signature] = token.split('.');
+  assert.ok(header !== undefined && payload !== undefined && signature !== undefined);
+
+  const tampered = `${header}.${payload}.${signature.slice(0, -1)}A`;
+  assert.equal(verifySessionToken(SECRET, tampered, now), null);
+
+  const noneHeader = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');
+  const noneToken = `${noneHeader}.${payload}.`;
+  assert.equal(verifySessionToken(SECRET, noneToken, now), null);
+
+  assert.equal(verifySessionToken(SECRET, 'not-a-token', now), null);
+  assert.equal(verifySessionToken(SECRET, '', now), null);
+});
+
+test('JWT rejects a token issued far in the future', () => {
+  const now = 1_700_000_000_000;
+  const token = signSessionToken(SECRET, 'admin', 60_000, now + 5 * 60_000);
+  assert.equal(verifySessionToken(SECRET, token, now), null);
+});
+
+test('readCookie parses a Cookie header without a dependency', () => {
+  assert.equal(readCookie('a=1; tracker_session=abc; b=2', 'tracker_session'), 'abc');
+  assert.equal(readCookie('tracker_session="quoted"', 'tracker_session'), 'quoted');
+  assert.equal(readCookie('a=1', 'tracker_session'), null);
+  assert.equal(readCookie(undefined, 'tracker_session'), null);
+});
+
+test('AuthService login, session verification and sliding refresh', async () => {
+  const passwordHash = await hashPassword('secret admin password');
+  const config = loadConfig({
+    LOG_LEVEL: 'silent',
+    TRACKER_ADMIN_PASSWORD_HASH: passwordHash,
+    TRACKER_SESSION_SECRET: SECRET,
+    TRACKER_SESSION_TTL_MS: '3600000',
+  });
+  const auth = new AuthService(config);
+
+  assert.equal(auth.configured, true);
+
+  const realNow = Date.now();
+  const good = await auth.login('admin', 'secret admin password');
+  assert.ok(good !== null);
+  assert.equal(good.session.username, 'admin');
+
+  assert.equal(await auth.login('admin', 'wrong password'), null);
+  assert.equal(await auth.login('someone-else', 'secret admin password'), null);
+  assert.equal(await auth.login('admin', ''), null);
+
+  const session = auth.verifySession(good.token);
+  assert.equal(session?.username, 'admin');
+  assert.equal(auth.verifySession(good.token, realNow + 3_600_001), null);
+  assert.equal(auth.verifySession('garbage', realNow), null);
+
+  assert.equal(auth.shouldRefresh(good.session, realNow), false);
+  assert.equal(auth.shouldRefresh(good.session, realNow + 6 * 60_000), true);
+});
+
+test('AuthService is disabled without a configured hash', () => {
+  const auth = new AuthService(loadConfig({ LOG_LEVEL: 'silent' }));
+  assert.equal(auth.configured, false);
+  assert.equal(auth.verifySession('anything'), null);
+});
