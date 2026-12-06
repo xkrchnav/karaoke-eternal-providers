@@ -408,12 +408,12 @@ test('approval reuses an existing artist spelling instead of creating a duplicat
   assert.equal(s.repository.findKnownArtistByKey('artist')?.approveCount, 2);
 });
 
-test('the artist suggestion list combines known, approved, current and proposed names', async (t) => {
+test('the artist suggestion list contains only known artists, alphabetically', async (t) => {
   const s = await setup();
   t.after(() => s.cleanup());
 
   s.repository.recordArtistApproval('beta', 'Beta', new Date().toISOString());
-  s.repository.recordArtistApproval('the beatles', 'The Beatles', new Date().toISOString());
+  s.repository.recordArtistApproval('beatles', 'The Beatles', new Date().toISOString());
 
   const first = seedUnit(s.repository, {
     primaryRelPath: 'a.mp3',
@@ -456,14 +456,16 @@ test('the artist suggestion list combines known, approved, current and proposed 
     reviewedAt: null,
   });
 
+  // Library names (Alpha/Beta/Gamma) and queue names (Delta/Epsilon/proposed
+  // name) are intentionally absent: the autocomplete only offers known artists.
   const suggestions = s.curation.listArtistSuggestions();
   assert.deepEqual(
     suggestions.map((suggestion) => suggestion.name),
-    ['Alpha', 'Beta', 'Delta', 'Epsilon', 'Gamma', 'proposed name', 'The Beatles'],
+    ['Beta', 'The Beatles'],
   );
   assert.deepEqual(
-    suggestions.filter((suggestion) => suggestion.known).map((suggestion) => suggestion.name),
-    ['Beta', 'The Beatles'],
+    suggestions.map((suggestion) => suggestion.key),
+    ['beta', 'beatles'],
   );
   assert.equal(new Set(suggestions.map((suggestion) => suggestion.key)).size, suggestions.length);
 });

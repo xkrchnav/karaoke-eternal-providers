@@ -93,6 +93,7 @@ export function QueuePage() {
                   item={item}
                   onDecided={handleDecided}
                   artistSuggestions={artistsQuery.data?.artists ?? []}
+                  artistSuggestMinChars={artistsQuery.data?.minChars ?? 3}
                 />
               </li>
             ))}

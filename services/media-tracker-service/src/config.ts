@@ -32,6 +32,11 @@ export const DEFAULT_SESSION_COOKIE_NAME = 'tracker_session';
 export const DEFAULT_AUTO_APPROVE_BLOCKLIST = 'unknown,various,various artists';
 export const DEFAULT_FILENAME_FORBIDDEN_CHARS = '/\\:*?"<>|';
 export const DEFAULT_FILENAME_MAX_LENGTH = 180;
+/**
+ * Shortest artist query that also matches known artists in the middle of their
+ * name. Shorter input keeps the plain "starts with" autocomplete behavior.
+ */
+export const DEFAULT_ARTIST_SUGGEST_MIN_CHARS = 3;
 /** A session secret shorter than this is rejected when the admin UI is enabled. */
 export const MIN_SESSION_SECRET_LENGTH = 32;
 
@@ -214,6 +219,13 @@ export function loadConfig(env: Env = process.env): Config {
     autoApproveBlocklist: readBlocklist(env, 'AUTO_APPROVE_BLOCKLIST'),
     filenameForbiddenChars: forbidden,
     filenameMaxLength: readInt(env, 'FILENAME_MAX_LENGTH', DEFAULT_FILENAME_MAX_LENGTH, 16, 240),
+    artistSuggestMinChars: readInt(
+      env,
+      'ARTIST_SUGGEST_MIN_CHARS',
+      DEFAULT_ARTIST_SUGGEST_MIN_CHARS,
+      1,
+      50,
+    ),
     logLevel: logLevelRaw,
     singleFileExts,
     pairedAudioExts,

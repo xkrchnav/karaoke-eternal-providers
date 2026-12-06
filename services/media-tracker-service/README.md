@@ -148,9 +148,13 @@ restart; the next scan rebuilds it (files already renamed on disk stay renamed).
 2. The card shows the original filename(s), a `single`/`pair` badge, and the parsed artist/title.
 3. The admin corrects the artist and/or title and presses **Approve**. **Skip** leaves the file alone
    and moves the card out of the queue; skipped items can be unskipped through the API.
-   The artist field is an autocomplete: tapping it lists the artists already known to the tracker
-   (known, approved, library and queue names) alphabetically, and typing filters the list. A spelling
-   that normalizes to an existing artist is reused automatically, and a likely typo shows a “did you
+   The artist field is an autocomplete over the artists the tracker already knows (approved before,
+   the same list used for auto-approval). Matching is case- and accent-insensitive: names starting
+   with the typed text come first, and once the query reaches `ARTIST_SUGGEST_MIN_CHARS` (default 3)
+   characters, names that merely contain it are listed too — so a pre-filled full artist name from a
+   filename still finds the canonical spelling. A small **×** clears either field, and the double-arrow
+   button swaps artist and title for downloads whose filename order is reversed. A spelling that
+   normalizes to an existing artist is reused automatically, and a likely typo shows a “did you
    mean” hint. Manual entry is always allowed.
 4. Approving renames:
    - single file → `{artist} - {title}.{extension}`, in the **same folder**;
@@ -256,13 +260,14 @@ The admin UI is a Vite + React 18 + TypeScript SPA at `/admin/`, styled with Tai
 - **Dark by default** (karaoke venue lighting), light mode toggle persisted in `localStorage`;
 - **bottom tab bar** on phones: Queue · Approved · Issues · Settings · Logout (no Logout when
   `UNSAFE_ANONYMOUS=true`);
-- **card layout** with 44 px minimum tap targets and a sticky action bar for Approve/Skip;
+- **card layout** with 44 px minimum tap targets, clear (×) buttons for artist and title, a swap
+  artist/title action and a sticky action bar for Approve/Skip;
 - **polling every 10 s** on Queue and Issues while the tab is visible, paused when hidden;
 - **offline-tolerant**: the last successful response stays visible with a “reconnecting…” banner if
   the network drops;
 - **approved tab** with search and 100-per-page pagination;
 - **issues tab** for conflict/incomplete units and scanner issues, with a per-unit re-scan action;
-- **settings tab** for auto-approval state, blocklist and known artists.
+- **settings tab** for auto-approval state, blocklist, the autocomplete threshold and known artists.
 
 The SPA uses cookie sessions (`HttpOnly`, `SameSite=Strict`) and sends
 `X-Requested-With: XMLHttpRequest` on every mutating request as a second CSRF defense. With
@@ -330,6 +335,7 @@ authenticates requests.
 | `AUTO_APPROVE_BLOCKLIST` | `unknown,various,various artists` | Normalized artist keys that never auto-approve. |
 | `FILENAME_FORBIDDEN_CHARS` | `/\:*?"<>|` | Characters replaced by a space in curated filenames. |
 | `FILENAME_MAX_LENGTH` | `180` | Maximum UTF-8 bytes of the base name. |
+| `ARTIST_SUGGEST_MIN_CHARS` | `3` | Minimum typed length before the artist autocomplete also matches names in the middle (1–50). Shorter input only matches names starting with it. |
 
 `LOG_LEVEL` is `silent`, `error`, `warn`, `info` (default) or `debug`.
 
@@ -364,9 +370,9 @@ without one, and `/login` returns the synthetic `anonymous` user.
 | `POST` | `/approve/:queueId` | Body `{ artist, title }`; renames and returns `{ item, renamed }`. Reuses the existing artist spelling when the normalized name is already known. |
 | `POST` | `/skip/:queueId`, `/unskip/:queueId`, `/reopen/:queueId` | Queue transitions. |
 | `POST` | `/rescan/:trackedMediaId` | Trigger a full scan for a known unit. |
-| `GET` | `/artists` | Alphabetical artist suggestions for the approval autocomplete (known + library + queue). |
+| `GET` | `/artists` | Known-artist suggestions for the approval autocomplete plus `minChars` (`ARTIST_SUGGEST_MIN_CHARS`). |
 | `GET` | `/known-artists`, `DELETE /known-artists/:id` | Learned artists used by auto-approval. |
-| `GET` | `/settings` | Auto-approval configuration. |
+| `GET` | `/settings` | Auto-approval, filename and autocomplete configuration. |
 
 `/admin/*` serves the SPA; unknown `/admin/api/*` paths return JSON 404s so the SPA fallback never
 returns HTML to a fetch call.

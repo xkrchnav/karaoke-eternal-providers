@@ -202,6 +202,12 @@ export interface Config extends ScannerConfig {
   filenameForbiddenChars: string;
   /** Maximum length of the `{artist} - {title}` base name, in Unicode code points. */
   filenameMaxLength: number;
+  /**
+   * Minimum length of the typed artist before the approval autocomplete also
+   * matches known artists anywhere in their name. Shorter input only matches
+   * names that start with it.
+   */
+  artistSuggestMinChars: number;
   logLevel: LogLevel;
 }
 
@@ -446,16 +452,22 @@ export interface KnownArtistRecord {
 }
 
 /**
- * One artist suggestion for the approval UI. It combines the known-artist table
- * with artist names already present in the library and curation queue.
+ * One artist suggestion for the approval UI. Suggestions are the artists the
+ * tracker has already curated (`known_artists`), so picking one always reuses
+ * the canonical spelling.
  */
 export interface ArtistSuggestion {
   /** Display name to insert into the input (known-artist casing wins). */
   name: string;
-  /** Normalized key, used by the SPA to detect duplicate spellings. */
+  /** Normalized key, used by the SPA for matching and duplicate detection. */
   key: string;
-  /** True when the artist has been approved before (auto-approval candidate). */
-  known: boolean;
+}
+
+/** Response of `GET /admin/api/artists`. */
+export interface ArtistSuggestionsResponse {
+  artists: ArtistSuggestion[];
+  /** `ARTIST_SUGGEST_MIN_CHARS`: query length that enables mid-name matches. */
+  minChars: number;
 }
 
 export interface CurationListQuery {

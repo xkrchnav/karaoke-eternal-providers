@@ -75,15 +75,16 @@ export interface KnownArtist {
   approveCount: number;
 }
 
-/** One entry of the approval autocomplete (known + library + queue artists). */
+/** One entry of the approval autocomplete. Only known artists are suggested. */
 export interface ArtistSuggestion {
   name: string;
   key: string;
-  known: boolean;
 }
 
 export interface ArtistSuggestionsResponse {
   artists: ArtistSuggestion[];
+  /** Minimum query length before mid-name matches are shown. */
+  minChars: number;
 }
 
 export interface CurationPage {
@@ -132,6 +133,8 @@ export interface Settings {
   autoApproveBlocklist: string[];
   filenameForbiddenChars: string;
   filenameMaxLength: number;
+  /** Minimum typed length before the artist autocomplete matches mid-name. */
+  artistSuggestMinChars: number;
 }
 
 export interface RescanResponse {

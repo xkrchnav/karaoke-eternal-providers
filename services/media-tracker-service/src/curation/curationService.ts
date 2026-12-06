@@ -296,7 +296,7 @@ export class CurationService {
     return this.#repository.listKnownArtists();
   }
 
-  /** Alphabetical artist names (known + library + queue) for the approval autocomplete. */
+  /** Alphabetical known artists for the approval autocomplete. */
   listArtistSuggestions(): ArtistSuggestion[] {
     return this.#repository.listArtistSuggestions();
   }

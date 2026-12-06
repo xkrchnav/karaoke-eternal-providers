@@ -24,6 +24,7 @@ import { AppError, badRequest, notFound, unauthorized } from '../errors.js';
 import type {
   AdminMe,
   AdminSession,
+  ArtistSuggestionsResponse,
   Config,
   CurationDecision,
   CurationListQuery,
@@ -303,9 +304,16 @@ export function createAdminRoutes(options: AdminRoutesOptions): ExpressRouter {
 
   // --- Known artists / settings -------------------------------------------
 
-  /** Alphabetical suggestions for the approval autocomplete (known + library + queue). */
+  /**
+   * Known-artist suggestions for the approval autocomplete. `minChars` tells the
+   * SPA when a typed query may also match in the middle of an artist name.
+   */
   router.get('/artists', (_request, response) => {
-    response.status(200).json({ artists: curation.listArtistSuggestions() });
+    const payload: ArtistSuggestionsResponse = {
+      artists: curation.listArtistSuggestions(),
+      minChars: config.artistSuggestMinChars,
+    };
+    response.status(200).json(payload);
   });
 
   router.get('/known-artists', (_request, response) => {
@@ -326,6 +334,7 @@ export function createAdminRoutes(options: AdminRoutesOptions): ExpressRouter {
       autoApproveBlocklist: config.autoApproveBlocklist,
       filenameForbiddenChars: config.filenameForbiddenChars,
       filenameMaxLength: config.filenameMaxLength,
+      artistSuggestMinChars: config.artistSuggestMinChars,
     });
   });
 

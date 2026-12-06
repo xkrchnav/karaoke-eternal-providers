@@ -4,9 +4,19 @@
  * This is a copy of `normalizeLookupKey` from the tracker service (and the
  * providers). It must stay in sync: the same algorithm produces the `key` field
  * of `GET /admin/api/artists`, which the duplicate hint compares against.
+ *
+ * The module deliberately imports nothing so the tracker's Node test runner can
+ * exercise the pure matching helpers in `artistMatch.ts` as well.
  */
 
-import type { ArtistSuggestion } from '../types';
+/**
+ * Minimal shape of an artist suggestion: a display name and its normalized key.
+ * `ArtistSuggestion` from `types.ts` satisfies it structurally.
+ */
+export interface ArtistKeyEntry {
+  readonly name: string;
+  readonly key: string;
+}
 
 const DEFAULT_ARTICLES: readonly string[] = ['A', 'An', 'The'];
 
@@ -90,10 +100,10 @@ function isNearKey(left: string, right: string): boolean {
  * Finds an existing artist whose normalized key is one edit away from `key`.
  * Returns `undefined` when the key is too short or no close match exists.
  */
-export function findSimilarArtist(
+export function findSimilarArtist<T extends ArtistKeyEntry>(
   key: string,
-  suggestions: readonly ArtistSuggestion[],
-): ArtistSuggestion | undefined {
+  suggestions: readonly T[],
+): T | undefined {
   if (key.length < 4) return undefined;
 
   for (const suggestion of suggestions) {

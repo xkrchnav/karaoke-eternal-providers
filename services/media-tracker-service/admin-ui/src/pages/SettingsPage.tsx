@@ -212,6 +212,31 @@ export function SettingsPage() {
                 </div>
               </dl>
             </section>
+
+            <section className="card p-4 sm:p-5" aria-labelledby="autocomplete-heading">
+              <h2
+                id="autocomplete-heading"
+                className="text-base font-semibold text-slate-900 dark:text-slate-100"
+              >
+                Artist autocomplete
+              </h2>
+              <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
+                The artist field on the review card suggests artists you already approved. Matching
+                ignores case, accents and leading articles, and names starting with the typed text are
+                listed first.
+              </p>
+              <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
+                After{' '}
+                <strong className="font-semibold text-slate-900 dark:text-slate-100">
+                  {formatNumber(settings.artistSuggestMinChars)}
+                </strong>{' '}
+                typed characters, names that merely contain them are suggested too.{' '}
+                <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                  ARTIST_SUGGEST_MIN_CHARS
+                </code>{' '}
+                changes that threshold.
+              </p>
+            </section>
           </>
         )}
 

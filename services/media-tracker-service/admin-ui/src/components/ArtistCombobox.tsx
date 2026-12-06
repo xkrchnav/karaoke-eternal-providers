@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 
-import { normalizeArtistKey } from '../lib/artistKey';
+import { matchArtistSuggestions } from '../lib/artistMatch';
 import type { ArtistSuggestion } from '../types';
+import { InputClearButton } from './InputClearButton';
 
 export interface ArtistComboboxProps {
   id: string;
   value: string;
   onChange: (value: string) => void;
   suggestions: readonly ArtistSuggestion[];
+  /** `ARTIST_SUGGEST_MIN_CHARS`: typed length that enables mid-name matches. */
+  minChars?: number;
   disabled?: boolean;
   placeholder?: string;
 }
@@ -17,16 +20,22 @@ export interface ArtistComboboxProps {
  * Accessible artist autocomplete for the approval card.
  *
  * The input stays a normal text field (manual entry is always allowed); focusing
- * it opens an alphabetical list of artists already known to the tracker, and
- * typing filters that list (prefix matches first). Keyboard and touch both work:
- * arrows move, Enter selects, Escape closes, and tapping an option fills the
- * canonical spelling.
+ * it opens an alphabetical list of the artists the tracker already knows, and
+ * typing filters that list. Matching is case- and culture-insensitive: names
+ * starting with the typed text come first, then (once the query reaches
+ * `minChars` characters) names containing it, then names it contains, which is
+ * what makes a pre-filled full artist name useful.
+ *
+ * Keyboard and touch both work: arrows move, Enter selects, Escape closes, and
+ * tapping an option fills the canonical spelling. A small "×" button clears the
+ * field without deleting the card's other value.
  */
 export function ArtistCombobox({
   id,
   value,
   onChange,
   suggestions,
+  minChars = 3,
   disabled = false,
   placeholder,
 }: ArtistComboboxProps) {
@@ -41,17 +50,9 @@ export function ArtistCombobox({
   const [filterByValue, setFilterByValue] = useState(false);
 
   const filtered = useMemo(() => {
-    const query = filterByValue ? normalizeArtistKey(value.trim()) : '';
-    if (query === '') return [...suggestions];
-
-    const starts: ArtistSuggestion[] = [];
-    const contains: ArtistSuggestion[] = [];
-    for (const suggestion of suggestions) {
-      if (suggestion.key.startsWith(query)) starts.push(suggestion);
-      else if (suggestion.key.includes(query)) contains.push(suggestion);
-    }
-    return [...starts, ...contains];
-  }, [filterByValue, suggestions, value]);
+    if (!filterByValue) return [...suggestions];
+    return matchArtistSuggestions(suggestions, value, minChars);
+  }, [filterByValue, minChars, suggestions, value]);
 
   useEffect(() => {
     if (!open) return;
@@ -79,6 +80,15 @@ export function ArtistCombobox({
     setOpen(false);
     setActiveIndex(-1);
     setFilterByValue(false);
+    inputRef.current?.focus();
+  };
+
+  const clear = (): void => {
+    onChange('');
+    // Clearing is the "clean input" state: show the whole known-artist list again.
+    setFilterByValue(false);
+    setActiveIndex(-1);
+    setOpen(true);
     inputRef.current?.focus();
   };
 
@@ -129,46 +139,51 @@ export function ArtistCombobox({
 
   return (
     <div ref={containerRef} className="relative">
-      <input
-        ref={inputRef}
-        id={id}
-        type="text"
-        role="combobox"
-        aria-autocomplete="list"
-        aria-expanded={open}
-        aria-controls={listboxId}
-        aria-activedescendant={
-          activeOption === undefined ? undefined : `${id}-option-${activeIndex}`
-        }
-        className="text-input"
-        value={value}
-        onChange={(event) => {
-          onChange(event.target.value);
-          setFilterByValue(true);
-          setOpen(true);
-        }}
-        onFocus={() => {
-          setFilterByValue(false);
-          setOpen(true);
-        }}
-        onKeyDown={handleKeyDown}
-        disabled={disabled}
-        placeholder={placeholder ?? 'Type or pick an existing artist'}
-        autoComplete="off"
-        spellCheck={false}
-        maxLength={200}
-      />
+      <div className="relative">
+        <input
+          ref={inputRef}
+          id={id}
+          type="text"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={open}
+          aria-controls={listboxId}
+          aria-activedescendant={
+            activeOption === undefined ? undefined : `${id}-option-${activeIndex}`
+          }
+          className="text-input pr-10"
+          value={value}
+          onChange={(event) => {
+            onChange(event.target.value);
+            setFilterByValue(true);
+            setOpen(true);
+          }}
+          onFocus={() => {
+            setFilterByValue(false);
+            setOpen(true);
+          }}
+          onKeyDown={handleKeyDown}
+          disabled={disabled}
+          placeholder={placeholder ?? 'Type or pick a known artist'}
+          autoComplete="off"
+          spellCheck={false}
+          maxLength={200}
+        />
+        {value !== '' && (
+          <InputClearButton label="Clear artist" onClear={clear} disabled={disabled} />
+        )}
+      </div>
 
       {open && (
         <ul
           id={listboxId}
           role="listbox"
-          aria-label="Artist suggestions"
+          aria-label="Known artist suggestions"
           className="absolute z-50 mt-1 max-h-64 w-full overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900"
         >
           {filtered.length === 0 ? (
             <li className="px-3 py-2 text-sm text-slate-500 dark:text-slate-400" role="presentation">
-              No matching artist — this will be a new one.
+              No known artist matches — this will be a new one.
             </li>
           ) : (
             filtered.map((suggestion, index) => (
@@ -188,11 +203,6 @@ export function ArtistCombobox({
                 onClick={() => select(suggestion)}
               >
                 <span className="min-w-0 truncate">{suggestion.name}</span>
-                {suggestion.known && (
-                  <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
-                    known
-                  </span>
-                )}
               </li>
             ))
           )}

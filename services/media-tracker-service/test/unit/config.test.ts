@@ -4,6 +4,7 @@ import { test } from 'node:test';
 
 import {
   DEFAULT_ADMIN_USERNAME,
+  DEFAULT_ARTIST_SUGGEST_MIN_CHARS,
   DEFAULT_AUTO_APPROVE_BLOCKLIST,
   DEFAULT_FILENAME_FORBIDDEN_CHARS,
   DEFAULT_MEDIA_ROOT,
@@ -34,6 +35,8 @@ test('loadConfig applies safe defaults', () => {
   assert.deepEqual(config.autoApproveBlocklist, ['unknown', 'various', 'various artists']);
   assert.equal(config.filenameForbiddenChars, DEFAULT_FILENAME_FORBIDDEN_CHARS);
   assert.equal(config.filenameMaxLength, 180);
+  assert.equal(config.artistSuggestMinChars, DEFAULT_ARTIST_SUGGEST_MIN_CHARS);
+  assert.equal(config.artistSuggestMinChars, 3);
   assert.deepEqual(config.singleFileExts, ['.mp4', '.mkv', '.webm', '.avi', '.mov', '.m4v']);
   assert.deepEqual(config.pairedAudioExts, ['.mp3', '.ogg', '.wav', '.flac', '.m4a']);
   assert.deepEqual(config.pairedSidecarExts, ['.cdg']);
@@ -74,6 +77,11 @@ test('loadConfig parses integers with bounds', () => {
   assert.throws(() => loadConfig({ ...EMPTY_ENV, API_PORT: '0' }), /between 1 and 65535/);
   assert.throws(() => loadConfig({ ...EMPTY_ENV, SCAN_INTERVAL_MS: 'nope' }), /expected an integer/);
   assert.throws(() => loadConfig({ ...EMPTY_ENV, FILENAME_MAX_LENGTH: '5' }), /between 16 and 240/);
+  assert.equal(loadConfig({ ...EMPTY_ENV, ARTIST_SUGGEST_MIN_CHARS: '5' }).artistSuggestMinChars, 5);
+  assert.throws(
+    () => loadConfig({ ...EMPTY_ENV, ARTIST_SUGGEST_MIN_CHARS: '0' }),
+    /between 1 and 50/,
+  );
 });
 
 test('loadConfig rejects invalid log levels', () => {

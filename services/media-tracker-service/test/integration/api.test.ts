@@ -275,7 +275,7 @@ test('unknown units and rescan validation answer with the right status', async (
   assert.equal(rescan.status, 202);
 });
 
-test('artist suggestions are exposed to the approval UI', async (t) => {
+test('artist suggestions expose only known artists plus the match threshold', async (t) => {
   const h = await setup();
   t.after(() => h.close());
 
@@ -286,15 +286,17 @@ test('artist suggestions are exposed to the approval UI', async (t) => {
   const cookie = await login(h);
   const response = await fetch(`${h.baseUrl}/admin/api/artists`, { headers: { cookie } });
   assert.equal(response.status, 200);
-  const payload = await json<{ artists: Array<{ name: string; key: string; known: boolean }> }>(
-    response,
-  );
+  const payload = await json<{
+    artists: Array<{ name: string; key: string }>;
+    minChars: number;
+  }>(response);
+  // The scanned but never-approved "Zed" is not a suggestion.
   assert.deepEqual(
     payload.artists.map((artist) => artist.name),
-    ['Alpha', 'Zed'],
+    ['Alpha'],
   );
-  assert.equal(payload.artists[0]?.known, true);
-  assert.equal(payload.artists[1]?.key, 'zed');
+  assert.equal(payload.artists[0]?.key, 'alpha');
+  assert.equal(payload.minChars, 3);
 });
 
 test('the admin SPA fallback serves index.html and missing assets 404', async (t) => {

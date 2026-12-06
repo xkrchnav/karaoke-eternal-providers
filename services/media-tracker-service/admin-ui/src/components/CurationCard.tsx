@@ -7,6 +7,7 @@ import { findSimilarArtist, normalizeArtistKey } from '../lib/artistKey';
 import { formatBytes, formatDateTime, formatRelativeTime } from '../lib/format';
 import type { ApproveResult, ArtistSuggestion, CurationDecision, CurationItem } from '../types';
 import { ArtistCombobox } from './ArtistCombobox';
+import { InputClearButton } from './InputClearButton';
 import { InlineError } from './State';
 import { Spinner } from './Spinner';
 import { CurationStatusBadge, MediaKindBadge, trackedStatusLabel } from './StatusBadges';
@@ -22,17 +23,21 @@ function firstNonEmpty(...values: Array<string | null | undefined>): string {
  * One pending unit in the review queue.
  *
  * The filename block is tap-to-expand on mobile; artist/title are pre-filled
- * from the scan's proposal and submitted as edited. Both buttons disable while
+ * from the scan's proposal and submitted as edited. Each field can be cleared
+ * with a small "×", and the double-arrow button swaps artist and title for
+ * downloads whose filename order is reversed. Both action buttons disable while
  * either mutation is in flight so a double tap cannot approve twice.
  */
 export function CurationCard({
   item,
   onDecided,
   artistSuggestions,
+  artistSuggestMinChars,
 }: {
   item: CurationItem;
   onDecided: (queueId: number) => void;
   artistSuggestions: readonly ArtistSuggestion[];
+  artistSuggestMinChars: number;
 }) {
   const unit = item.unit;
   const isPair = unit.mediaKind === 'pair';
@@ -136,6 +141,15 @@ export function CurationCard({
     skipMutation.mutate();
   };
 
+  // Downloads often have "Title - Artist" instead of "Artist - Title"; one tap
+  // swaps both fields so the admin does not have to retype them on a phone.
+  const handleSwap = (): void => {
+    setArtist(title);
+    setTitle(artist);
+  };
+
+  const nothingToSwap = artist.trim() === '' && title.trim() === '';
+
   return (
     <article className="card p-4 sm:p-5" aria-label={`Review ${unit.originalFilename}`}>
       <div className="flex flex-wrap items-center gap-2">
@@ -193,7 +207,7 @@ export function CurationCard({
       </div>
 
       <form onSubmit={handleSubmit} className="mt-4">
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
           <div>
             <label htmlFor={`artist-${item.queueId}`} className="field-label">
               Artist
@@ -203,24 +217,59 @@ export function CurationCard({
               value={artist}
               onChange={setArtist}
               suggestions={artistSuggestions}
+              minChars={artistSuggestMinChars}
               disabled={busy}
             />
+          </div>
+          <div className="flex justify-center">
+            <button
+              type="button"
+              className="btn-icon border border-slate-300 bg-white dark:border-slate-700 dark:bg-slate-900"
+              onClick={handleSwap}
+              disabled={busy || nothingToSwap}
+              aria-label="Swap artist and title"
+              title="Swap artist and title"
+            >
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                className="h-5 w-5"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M8 20V6m0 0L5 9m3-3l3 3M16 4v14m0 0l3-3m-3 3l-3-3"
+                />
+              </svg>
+            </button>
           </div>
           <div>
             <label htmlFor={`title-${item.queueId}`} className="field-label">
               Title
             </label>
-            <input
-              id={`title-${item.queueId}`}
-              type="text"
-              className="text-input"
-              value={title}
-              onChange={(event) => setTitle(event.target.value)}
-              maxLength={200}
-              autoComplete="off"
-              spellCheck={false}
-              disabled={busy}
-            />
+            <div className="relative">
+              <input
+                id={`title-${item.queueId}`}
+                type="text"
+                className="text-input pr-10"
+                value={title}
+                onChange={(event) => setTitle(event.target.value)}
+                maxLength={200}
+                autoComplete="off"
+                spellCheck={false}
+                disabled={busy}
+              />
+              {title !== '' && (
+                <InputClearButton
+                  label="Clear title"
+                  onClear={() => setTitle('')}
+                  disabled={busy}
+                />
+              )}
+            </div>
           </div>
         </div>
 
