@@ -15,6 +15,14 @@ changing provider code; this file covers the repository-level layout and release
 | `.github/dependabot.yml` | Weekly npm (per provider), GitHub Actions and Docker base-image updates. |
 | `Makefile` | Convenience targets across both providers and the stack. |
 
+## Toolchain
+
+- **Node.js 26 LTS (`v26.x`)** is the supported runtime for development, tests and all images. The
+  Dockerfiles use `node:26-bookworm-slim`; CI installs Node 26 with `actions/setup-node`.
+- Do not pin an older Node major in docs, Dockerfiles, `engines` or Dependabot. Node upgrades are
+  normal dependency updates: bump the Docker tag, the CI `node-version`, `engines.node` and
+  `@types/node` together, then run every project's `npm ci`, `typecheck`, `test` and `build`.
+
 ## Golden rules
 
 1. **Providers are self-contained.** Each `providers/<name>/` must keep its own `package.json`,
