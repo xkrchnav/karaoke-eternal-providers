@@ -11,28 +11,17 @@
  */
 
 import { hashPassword, MIN_PASSWORD_LENGTH } from '../auth/password.js';
-
-function readPassword(argv: readonly string[]): string | null {
-  for (let index = 0; index < argv.length; index += 1) {
-    const argument = argv[index];
-    if (argument === undefined) continue;
-    if (argument === '--password' || argument === '-p') {
-      return argv[index + 1] ?? null;
-    }
-    if (argument.startsWith('--password=')) {
-      return argument.substring('--password='.length);
-    }
-  }
-  return process.env['TRACKER_PASSWORD'] ?? null;
-}
+import { HASH_PASSWORD_USAGE, readPassword } from './passwordArgs.js';
 
 async function main(): Promise<void> {
   const password = readPassword(process.argv.slice(2));
   if (password === null || password === '') {
-    process.stderr.write(
-      'Usage: npm run tracker:hash-password -- --password \'your password\'\n' +
-        `(minimum ${MIN_PASSWORD_LENGTH} characters; TRACKER_PASSWORD is also accepted)\n`,
-    );
+    process.stderr.write(`${HASH_PASSWORD_USAGE}\n`);
+    process.exitCode = 2;
+    return;
+  }
+  if (password.length < MIN_PASSWORD_LENGTH) {
+    process.stderr.write(`Password must be at least ${MIN_PASSWORD_LENGTH} characters long.\n`);
     process.exitCode = 2;
     return;
   }
