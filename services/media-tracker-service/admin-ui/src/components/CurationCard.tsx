@@ -1,10 +1,12 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useMutation } from '@tanstack/react-query';
 
 import { apiPost, errorMessage } from '../api';
+import { findSimilarArtist, normalizeArtistKey } from '../lib/artistKey';
 import { formatBytes, formatDateTime, formatRelativeTime } from '../lib/format';
-import type { ApproveResult, CurationDecision, CurationItem } from '../types';
+import type { ApproveResult, ArtistSuggestion, CurationDecision, CurationItem } from '../types';
+import { ArtistCombobox } from './ArtistCombobox';
 import { InlineError } from './State';
 import { Spinner } from './Spinner';
 import { CurationStatusBadge, MediaKindBadge, trackedStatusLabel } from './StatusBadges';
@@ -26,9 +28,11 @@ function firstNonEmpty(...values: Array<string | null | undefined>): string {
 export function CurationCard({
   item,
   onDecided,
+  artistSuggestions,
 }: {
   item: CurationItem;
   onDecided: (queueId: number) => void;
+  artistSuggestions: readonly ArtistSuggestion[];
 }) {
   const unit = item.unit;
   const isPair = unit.mediaKind === 'pair';
@@ -68,6 +72,25 @@ export function CurationCard({
 
   const busy = approveMutation.isPending || skipMutation.isPending;
 
+  const trimmedArtist = artist.trim();
+  const artistKey = normalizeArtistKey(trimmedArtist);
+  const duplicateArtist =
+    trimmedArtist === ''
+      ? undefined
+      : artistSuggestions.find((suggestion) => suggestion.key === artistKey);
+  const showDuplicateHint =
+    duplicateArtist !== undefined && duplicateArtist.name !== trimmedArtist;
+
+  // Only a "did you mean" hint for a likely typo; it never changes the input on
+  // its own, because the admin may genuinely be adding a similar artist.
+  const similarArtist = useMemo(
+    () =>
+      duplicateArtist === undefined && artistKey.length >= 4
+        ? findSimilarArtist(artistKey, artistSuggestions)
+        : undefined,
+    [artistKey, artistSuggestions, duplicateArtist],
+  );
+
   const approveBlockReason =
     unit.status !== 'active'
       ? `Approve is disabled because the files are ${trackedStatusLabel(unit.status)}. Resolve this on the Issues page first.`
@@ -95,7 +118,15 @@ export function CurationCard({
     }
 
     submitLock.current = true;
-    approveMutation.mutate({ artist: nextArtist, title: nextTitle });
+    // Reuse the canonical spelling when this normalized artist already exists;
+    // this keeps filenames and the known-artist list free of duplicates.
+    if (duplicateArtist !== undefined && duplicateArtist.name !== nextArtist) {
+      setArtist(duplicateArtist.name);
+    }
+    approveMutation.mutate({
+      artist: duplicateArtist?.name ?? nextArtist,
+      title: nextTitle,
+    });
   };
 
   const handleSkip = (): void => {
@@ -163,22 +194,24 @@ export function CurationCard({
 
       <form onSubmit={handleSubmit} className="mt-4">
         <div className="grid gap-3 sm:grid-cols-2">
-          <label className="block">
-            <span className="field-label">Artist</span>
-            <input
-              type="text"
-              className="text-input"
+          <div>
+            <label htmlFor={`artist-${item.queueId}`} className="field-label">
+              Artist
+            </label>
+            <ArtistCombobox
+              id={`artist-${item.queueId}`}
               value={artist}
-              onChange={(event) => setArtist(event.target.value)}
-              maxLength={200}
-              autoComplete="off"
-              spellCheck={false}
+              onChange={setArtist}
+              suggestions={artistSuggestions}
               disabled={busy}
             />
-          </label>
-          <label className="block">
-            <span className="field-label">Title</span>
+          </div>
+          <div>
+            <label htmlFor={`title-${item.queueId}`} className="field-label">
+              Title
+            </label>
             <input
+              id={`title-${item.queueId}`}
               type="text"
               className="text-input"
               value={title}
@@ -188,8 +221,42 @@ export function CurationCard({
               spellCheck={false}
               disabled={busy}
             />
-          </label>
+          </div>
         </div>
+
+        {showDuplicateHint && duplicateArtist !== undefined && (
+          <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900 dark:border-sky-900 dark:bg-sky-950/60 dark:text-sky-200">
+            <span>
+              This matches existing artist <strong>{duplicateArtist.name}</strong>. Reusing that spelling avoids a
+              duplicate.
+            </span>
+            <button
+              type="button"
+              className="font-semibold underline underline-offset-2 disabled:opacity-60"
+              onClick={() => setArtist(duplicateArtist.name)}
+              disabled={busy}
+            >
+              Use “{duplicateArtist.name}”
+            </button>
+          </p>
+        )}
+
+        {similarArtist !== undefined && (
+          <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
+            <span>
+              Similar to existing artist <strong>{similarArtist.name}</strong>. If this is a typo, reuse that
+              spelling.
+            </span>
+            <button
+              type="button"
+              className="font-semibold underline underline-offset-2 disabled:opacity-60"
+              onClick={() => setArtist(similarArtist.name)}
+              disabled={busy}
+            >
+              Use “{similarArtist.name}”
+            </button>
+          </p>
+        )}
 
         {approveBlockReason !== null && (
           <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/60 dark:text-amber-200">

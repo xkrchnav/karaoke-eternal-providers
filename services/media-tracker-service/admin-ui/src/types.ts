@@ -75,6 +75,17 @@ export interface KnownArtist {
   approveCount: number;
 }
 
+/** One entry of the approval autocomplete (known + library + queue artists). */
+export interface ArtistSuggestion {
+  name: string;
+  key: string;
+  known: boolean;
+}
+
+export interface ArtistSuggestionsResponse {
+  artists: ArtistSuggestion[];
+}
+
 export interface CurationPage {
   items: CurationItem[];
   page: number;

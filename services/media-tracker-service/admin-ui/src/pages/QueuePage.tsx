@@ -11,7 +11,7 @@ import { formatNumber } from '../lib/format';
 import { useDocumentVisible } from '../lib/hooks';
 import { removeCurationItem } from '../lib/cache';
 import { queryKeys } from '../queryKeys';
-import type { CurationPage } from '../types';
+import type { ArtistSuggestionsResponse, CurationPage } from '../types';
 
 const PAGE_SIZE = 100;
 const POLL_INTERVAL_MS = 10_000;
@@ -29,6 +29,13 @@ export function QueuePage() {
     placeholderData: keepPreviousData,
   });
 
+  // Artist suggestions are shared by every card on the page.
+  const artistsQuery = useQuery({
+    queryKey: queryKeys.artistSuggestions,
+    queryFn: ({ signal }) => apiGet<ArtistSuggestionsResponse>('/artists', { signal }),
+    staleTime: 60_000,
+  });
+
   // A decision can remove the last row on the final page; step back so the
   // admin never lands on a valid-but-empty page.
   useEffect(() => {
@@ -44,6 +51,7 @@ export function QueuePage() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.approvedRoot });
       void queryClient.invalidateQueries({ queryKey: queryKeys.issues });
       void queryClient.invalidateQueries({ queryKey: queryKeys.knownArtists });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.artistSuggestions });
     },
     [queryClient],
   );
@@ -81,7 +89,11 @@ export function QueuePage() {
           <ul className="space-y-3">
             {data.items.map((item) => (
               <li key={item.queueId}>
-                <CurationCard item={item} onDecided={handleDecided} />
+                <CurationCard
+                  item={item}
+                  onDecided={handleDecided}
+                  artistSuggestions={artistsQuery.data?.artists ?? []}
+                />
               </li>
             ))}
           </ul>

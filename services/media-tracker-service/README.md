@@ -148,6 +148,10 @@ restart; the next scan rebuilds it (files already renamed on disk stay renamed).
 2. The card shows the original filename(s), a `single`/`pair` badge, and the parsed artist/title.
 3. The admin corrects the artist and/or title and presses **Approve**. **Skip** leaves the file alone
    and moves the card out of the queue; skipped items can be unskipped through the API.
+   The artist field is an autocomplete: tapping it lists the artists already known to the tracker
+   (known, approved, library and queue names) alphabetically, and typing filters the list. A spelling
+   that normalizes to an existing artist is reused automatically, and a likely typo shows a “did you
+   mean” hint. Manual entry is always allowed.
 4. Approving renames:
    - single file → `{artist} - {title}.{extension}`, in the **same folder**;
    - pair → both files get the **same base name**, differing only by extension.
@@ -339,9 +343,10 @@ Admin (`/admin/api`, session cookie + `X-Requested-With: XMLHttpRequest` on muta
 | `GET` | `/queue?page=&pageSize=&search=` | Pending items. |
 | `GET` | `/approved?page=&pageSize=&search=` | Approved/auto-approved items. |
 | `GET` | `/issues` | Conflict/incomplete units + scanner issues. |
-| `POST` | `/approve/:queueId` | Body `{ artist, title }`; renames and returns `{ item, renamed }`. |
+| `POST` | `/approve/:queueId` | Body `{ artist, title }`; renames and returns `{ item, renamed }`. Reuses the existing artist spelling when the normalized name is already known. |
 | `POST` | `/skip/:queueId`, `/unskip/:queueId`, `/reopen/:queueId` | Queue transitions. |
 | `POST` | `/rescan/:trackedMediaId` | Trigger a full scan for a known unit. |
+| `GET` | `/artists` | Alphabetical artist suggestions for the approval autocomplete (known + library + queue). |
 | `GET` | `/known-artists`, `DELETE /known-artists/:id` | Learned artists used by auto-approval. |
 | `GET` | `/settings` | Auto-approval configuration. |
 

@@ -39,6 +39,7 @@ export function SettingsPage() {
     onSuccess: () => {
       setPendingDelete(null);
       void queryClient.invalidateQueries({ queryKey: queryKeys.knownArtists });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.artistSuggestions });
     },
     onError: (error) => setDeleteError(errorMessage(error)),
   });

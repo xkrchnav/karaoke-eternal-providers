@@ -10,5 +10,6 @@ export const queryKeys = {
   approved: (page: number, search: string) => ['approved', page, search] as const,
   issues: ['issues'] as const,
   knownArtists: ['known-artists'] as const,
+  artistSuggestions: ['artist-suggestions'] as const,
   settings: ['settings'] as const,
 };

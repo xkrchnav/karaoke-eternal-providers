@@ -214,6 +214,21 @@ folded, punctuation collapsed, leading/trailing articles removed). If the key ex
 the exact same approval flow with `reviewer = auto` and the stored display casing. Any failure sets the
 row back to `pending` and puts the reason in `notes`; auto-approval never hides an item.
 
+### 7.4 Artist suggestions and duplicate prevention
+
+`GET /admin/api/artists` returns the union of known artists, approved names, tracked `current_artist`
+and `original_artist` values, and proposed queue names. Rows are grouped by normalized key with a
+priority (known first), so one artist always gets the canonical known spelling, then sorted
+alphabetically. The SPA renders that list as an accessible combobox: focusing shows the whole list (the
+card is pre-filled with the parsed name), typing filters it prefix-first, and keyboard/touch selection
+fills the canonical spelling.
+
+Approval also canonicalizes server-side: if the typed artist normalizes to a `known_artists` key, the
+stored display casing is used for the filename and the known-artist upsert instead of creating a second
+entry. The SPA additionally flags an exact normalized duplicate ("This matches existing artist X") and
+a one-edit near match ("Similar to existing artist X; if this is a typo…"). Near matches are only a
+hint; they never rewrite a genuinely new artist automatically.
+
 ## 8. Provider dedupe feed
 
 `GET /api/tracked/original-names` returns units with `status != missing` (plus `generatedAt`). Each unit
