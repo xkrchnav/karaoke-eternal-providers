@@ -53,6 +53,7 @@ chosen video into a media folder, where Karaoke Eternal picks it up as a normal 
 | `src/catalog.ts` | Id → metadata cache (TTL + LRU). |
 | `src/util.ts` | Id parsing, filename sanitising, path confinement, constant-time key compare. |
 | `src/logger.ts` | Minimal JSON-lines logger. |
+| `src/tracker.ts` | Optional media-tracker client: tracked-names feed cache + already-downloaded search filter (`MEDIA_TRACKER_URL`). Copies `normalizeLookupKey` from the tracker service; keep them in sync. |
 | `src/types.ts` | Wire types mirroring the reference provider's `types.ts`. |
 | `test/unit.test.ts` | Pure logic: URLs, filenames, config, progress parsing, state machine. |
 | `test/api.test.ts` | HTTP contract against a fake downloader (no network). |

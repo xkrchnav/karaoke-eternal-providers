@@ -189,6 +189,9 @@ startup instead of serving a half-configured provider.
 | `METADATA_RETRIES` | `2` | Extra attempts for a failed metadata request (0–10). |
 | `DOWNLOAD_RETRIES` | `2` | Extra attempts for a failed file transfer (0–10); partial data is resumed with a `Range` request. |
 | `ICON_URL` | `https://archive.org/favicon.ico` | Icon shown next to results in Karaoke Eternal's UI. It is loaded by the **browser**, not the server, so it must be reachable from the singer's device. The provider also serves `/public/icons/archive.svg`. |
+| `MEDIA_TRACKER_URL` | *(none)* | Base URL of the optional [media tracker](../../services/media-tracker-service/README.md), e.g. `http://media-tracker:4300`. When set, MP3+G pairs the tracker already has on disk are hidden from search. Empty disables the feature. |
+| `MEDIA_TRACKER_TIMEOUT_MS` | `1500` | Hard timeout for one tracker request; a slow tracker never delays a search longer than this. |
+| `MEDIA_TRACKER_CACHE_TTL_MS` | `60000` | How long the tracked-songs feed is cached. A failed refresh is retried (and logged) at most once per period. |
 | `LOG_LEVEL` | `info` | `silent`, `error`, `warn`, `info` or `debug` (JSON lines). |
 
 `.env.example` contains a ready-to-copy template for Compose.
@@ -196,6 +199,24 @@ startup instead of serving a half-configured provider.
 > **Memory.** The provider keeps one small record per MP3+G pair, plus its search text. The default
 > collection (1,633 songs) takes a few megabytes. Adding a dozen large collections can reach
 > hundreds of megabytes; each collection is loaded and refreshed independently.
+
+### Media tracker integration (optional)
+
+The [media tracker](../../services/media-tracker-service/README.md) keeps a fingerprint-based index of
+the karaoke files already in the library (single files and `.mp3`+`.cdg` pairs). When
+`MEDIA_TRACKER_URL` is set, the provider fetches `GET {MEDIA_TRACKER_URL}/api/tracked/original-names`
+and hides search results whose normalized artist/title or saved filename
+(`Artist - Title.mp3` / `.cdg`) matches a tracked unit. That keeps songs you already downloaded out of
+the search list and avoids downloading the same karaoke collection twice.
+
+- The feed is fetched lazily on the first search and cached for `MEDIA_TRACKER_CACHE_TTL_MS`.
+- Units with status `missing` (files deleted from disk) do **not** hide anything; every other status
+  does.
+- The tracker is treated as best-effort: if it is unreachable, slow (beyond
+  `MEDIA_TRACKER_TIMEOUT_MS`) or returns a malformed feed, the search continues **unfiltered**, one
+  warning is logged per cache period, and the request is retried after the period. A tracker outage
+  never breaks searches or downloads.
+- An empty `MEDIA_TRACKER_URL` is the default and changes nothing.
 
 ---
 
@@ -550,6 +571,8 @@ folder at the same path.
 | `Checksum`/`Download failed` after a long run | Network instability; partial transfers resume, but the job has a hard timeout. | Raise `DOWNLOAD_TIMEOUT_MS`; retry the song. |
 | The song downloads but Karaoke Eternal shows no lyrics | The `.cdg` is missing or not next to the `.mp3`. | Check `ls media/` for both files with the same base name; the provider moves the `.cdg` first and reports `complete` only when both exist. |
 | A song appears twice in the library | The same title exists with different filenames (different collections/versions) and both were downloaded. | Expected: each fetched pair is a separate library entry. Search deduplicates within one provider search, not across past downloads. |
+| Log says `media tracker unavailable; search results are not filtered` | `MEDIA_TRACKER_URL` points at a stopped/unreachable tracker, or `MEDIA_TRACKER_TIMEOUT_MS` is too low. | Start the `media-tracker` service (`docker compose up -d media-tracker`), or leave `MEDIA_TRACKER_URL` empty to disable filtering. Searches keep working meanwhile. |
+| Songs you already have still appear in search | Tracker is disabled, its feed predates the download, or the artist/title in the tracker do not match. | Check `docker compose logs media-tracker`; the feed refreshes every `MEDIA_TRACKER_CACHE_TTL_MS`. The tracker's `/api/tracked/lookup` endpoint shows what it matched. |
 | `404 Unknown item` on a fetch | The item is no longer in the collection, or the provider restarted with a different `ARCHIVE_URLS`. | Search again and pick the current result. |
 | `401 Unauthorized` | `API_KEY` set in the provider but not (or wrongly) in Karaoke Eternal. | Re-enter the key in the provider's **Connection** section; keys cannot contain spaces. |
 | `Bind for 0.0.0.0:8080 failed: port is already allocated` | Another container or program owns host port 8080 (or 3030). | `docker ps --filter publish=8080` to find it, `docker compose down` for old stacks, or run with `KARAOKE_PORT=8081 PROVIDER_PORT=3031 docker compose up -d`. |

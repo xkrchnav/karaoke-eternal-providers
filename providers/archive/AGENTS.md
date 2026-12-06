@@ -62,6 +62,7 @@ media folder, where Karaoke Eternal picks them up as a normal library song.
 | `src/config.ts` | Environment parsing/validation. Every new env var is added here first. |
 | `src/util.ts` | URL/id parsing, filename sanitising, item-id encode/decode, path confinement, search normalisation. |
 | `src/logger.ts` | Minimal JSON-lines logger. |
+| `src/tracker.ts` | Optional media-tracker client: tracked-names feed cache + already-downloaded search filter (`MEDIA_TRACKER_URL`). Copies `normalizeLookupKey` from the tracker service; keep them in sync. |
 | `src/types.ts` | Wire types mirroring the reference provider's `types.ts`, plus the internal pair types. |
 | `test/fixtures.ts` | A miniature archive.org metadata document and a fixture catalog. |
 | `test/unit.test.ts` | Pure logic: URLs, metadata parsing, filenames, search, config, destination paths, state machine. |

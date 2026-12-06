@@ -7,8 +7,10 @@ import type { Config } from './config.js';
 import { DownloadCanceledError, type Downloader } from './downloader.js';
 import { createLogger, type Logger } from './logger.js';
 import { DownloadStore, type Download } from './status.js';
+import { TrackedSongsFilter, type TrackableResult } from './tracker.js';
 import type { DiscoveryResponse, DownloadState, SongItem, SongSearchResult } from './types.js';
 import {
+  buildSongBase,
   describeError,
   fileExists,
   hashApiKey,
@@ -35,6 +37,8 @@ export interface ProviderOptions {
   downloader: Downloader;
   store?: DownloadStore;
   logger?: Logger;
+  /** Injectable for tests; defaults to a client built from `MEDIA_TRACKER_*`. */
+  tracker?: TrackedSongsFilter;
 }
 
 export interface StartDownloadInput {
@@ -71,6 +75,11 @@ function toSearchResult(item: SongItem): SongSearchResult {
     ...result
   } = item;
   return result;
+}
+
+/** What the media tracker compares a result against: the artist, title and saved MP3 filename. */
+function toTrackableResult(item: SongItem): TrackableResult {
+  return { artist: item.artist, title: item.title, filename: `${buildSongBase(item.artist, item.title)}.mp3` };
 }
 
 /** Runs jobs with a fixed concurrency; the rest stay `queued` (= `pending` on the wire). */
@@ -111,6 +120,7 @@ export class SongProvider {
   readonly #downloader: Downloader;
   readonly #store: DownloadStore;
   readonly #logger: Logger;
+  readonly #tracker: TrackedSongsFilter;
   readonly #queue: JobQueue;
   readonly #jobs = new Map<string, AbortController>();
 
@@ -120,6 +130,14 @@ export class SongProvider {
     this.#downloader = options.downloader;
     this.#store = options.store ?? new DownloadStore();
     this.#logger = options.logger ?? createLogger(options.config.logLevel);
+    this.#tracker =
+      options.tracker ??
+      new TrackedSongsFilter({
+        baseUrl: options.config.mediaTrackerUrl,
+        timeoutMs: options.config.mediaTrackerTimeoutMs,
+        cacheTtlMs: options.config.mediaTrackerCacheTtlMs,
+        logger: this.#logger,
+      });
     this.#queue = new JobQueue(options.config.maxConcurrentDownloads);
 
     this.router = this.#buildRouter();
@@ -307,9 +325,16 @@ export class SongProvider {
 
     res.on('close', () => controller.abort());
 
+    // Start the tracked-songs feed fetch while the catalog search runs; the filter below
+    // reuses that request instead of adding a round-trip after the results arrive.
+    this.#tracker.prefetch();
+
     try {
       const items = await this.#catalog.search(query, { signal: controller.signal });
-      this.#writeResults(res, items.map(toSearchResult));
+
+      // Hide MP3+G pairs the media tracker already has on disk. No-op when MEDIA_TRACKER_URL is unset.
+      const visible = await this.#tracker.filterResults(items, toTrackableResult);
+      this.#writeResults(res, visible.map(toSearchResult));
       res.end();
     } catch (error) {
       this.#logger.warn('search failed', { query, error: describeError(error) });
@@ -456,8 +481,10 @@ export class SongProvider {
     const limit = Number.isInteger(limitRaw) ? Math.min(100, Math.max(1, limitRaw)) : this.#config.searchLimit;
 
     try {
+      this.#tracker.prefetch();
       const items = await this.#catalog.search(query, { limit });
-      res.status(200).json({ query, results: items.map(toSearchResult) });
+      const visible = await this.#tracker.filterResults(items, toTrackableResult);
+      res.status(200).json({ query, results: visible.map(toSearchResult) });
     } catch (error) {
       text(res, 502, describeError(error));
     }

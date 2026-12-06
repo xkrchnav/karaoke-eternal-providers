@@ -135,6 +135,30 @@ describe('configuration', () => {
     assert.equal(config.maxConcurrentDownloads, 2);
     assert.equal(config.proxy, undefined);
     assert.equal(config.cookiesFile, undefined);
+    assert.equal(config.mediaTrackerUrl, undefined);
+    assert.equal(config.mediaTrackerTimeoutMs, 1_500);
+    assert.equal(config.mediaTrackerCacheTtlMs, 60_000);
+  });
+
+  it('reads the optional media tracker settings', () => {
+    const config = loadConfig({
+      MEDIA_TRACKER_URL: 'http://media-tracker:4300',
+      MEDIA_TRACKER_TIMEOUT_MS: '2500',
+      MEDIA_TRACKER_CACHE_TTL_MS: '1000',
+    });
+    assert.equal(config.mediaTrackerUrl, 'http://media-tracker:4300');
+    assert.equal(config.mediaTrackerTimeoutMs, 2_500);
+    assert.equal(config.mediaTrackerCacheTtlMs, 1_000);
+
+    // An empty value keeps the feature disabled, exactly like it being unset.
+    assert.equal(loadConfig({ MEDIA_TRACKER_URL: '' }).mediaTrackerUrl, undefined);
+  });
+
+  it('rejects an invalid media tracker configuration', () => {
+    assert.throws(() => loadConfig({ MEDIA_TRACKER_URL: 'not-a-url' }), /MEDIA_TRACKER_URL/);
+    assert.throws(() => loadConfig({ MEDIA_TRACKER_URL: 'ftp://tracker:4300' }), /MEDIA_TRACKER_URL/);
+    assert.throws(() => loadConfig({ MEDIA_TRACKER_TIMEOUT_MS: '10' }), /MEDIA_TRACKER_TIMEOUT_MS/);
+    assert.throws(() => loadConfig({ MEDIA_TRACKER_CACHE_TTL_MS: '0' }), /MEDIA_TRACKER_CACHE_TTL_MS/);
   });
 
   it('reads API keys from both variables and de-duplicates them', () => {
