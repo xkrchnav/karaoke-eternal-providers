@@ -1,0 +1,63 @@
+{
+  "name": "karaoke-eternal-media-tracker-service",
+  "version": "0.2.0",
+  "description": "Karaoke Eternal media tracker: content-fingerprint tracking, admin curation UI for renaming media, and a provider-facing feed so providers hide already-downloaded songs. It never opens the Karaoke Eternal database.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=26.0.0"
+  },
+  "main": "dist/index.js",
+  "exports": "./dist/index.js",
+  "files": [
+    "dist",
+    "admin-ui/dist",
+    "README.md",
+    "DESIGN.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "karaoke",
+    "karaoke-eternal",
+    "media-tracker",
+    "rename-detection",
+    "fingerprint",
+    "cdg",
+    "mp3+g",
+    "curation"
+  ],
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "dev:admin": "vite --config admin-ui/vite.config.ts",
+    "build": "npm run build:server && npm run build:admin",
+    "build:server": "tsc -p tsconfig.build.json",
+    "build:admin": "vite build --config admin-ui/vite.config.ts",
+    "start": "node dist/index.js",
+    "typecheck": "tsc -p tsconfig.json && tsc -p admin-ui/tsconfig.json",
+    "test": "node --import tsx --test \"test/**/*.test.ts\"",
+    "test:unit": "node --import tsx --test \"test/unit/**/*.test.ts\"",
+    "test:integration": "node --import tsx --test \"test/integration/**/*.test.ts\"",
+    "tracker:hash-password": "tsx src/cli/hashPassword.ts"
+  },
+  "dependencies": {
+    "@node-rs/argon2": "^2.2.2",
+    "express": "^5.1.0"
+  },
+  "devDependencies": {
+    "@tanstack/react-query": "^5.108.5",
+    "@types/express": "^5.0.0",
+    "@types/node": "^26.6.11",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.7.0",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.49",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^6.30.6",
+    "tailwindcss": "^3.4.19",
+    "tsx": "^4.19.2",
+    "typescript": "^7.0.2",
+    "vite": "^6.4.6"
+  }
+}

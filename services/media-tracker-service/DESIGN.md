@@ -1,0 +1,276 @@
+# Media tracker design
+
+This document records the architecture, the tracker schema, the curation algorithm and the reasons for
+the current shape of the service. `README.md` is the user manual; this file is for contributors.
+
+## 1. Goals and non-goals
+
+**Goals**
+
+- Know every karaoke media unit in `MEDIA_ROOT` by content, not by path.
+- Survive renames and moves done outside the tracker, including single-file renames inside a
+  `.mp3` + `.cdg` pair.
+- Let an admin curate filenames from a phone, with strong validation and rollback.
+- Hide already-downloaded songs from both providers, even after curation renames the file.
+- Stay safe: never delete media, never corrupt Karaoke Eternal's library database.
+
+**Non-goals**
+
+- Writing Karaoke Eternal's SQLite database (this was the previous design; it is deliberately gone).
+- Downloading, converting, tagging or moving files between folders.
+- Managing stars, ratings or playlists.
+- Being a general-purpose file manager.
+
+## 2. Why the tracker does not touch Eternal
+
+Karaoke Eternal stores media paths in `media.relPath` and song/artist metadata in `songs`/`artists`.
+A renamed file is invisible to Eternal until its scanner re-indexes it. The previous implementation
+updated those rows directly. It worked, but:
+
+- it depended on an undocumented schema and on Eternal's exact `normalizeStr` behavior;
+- it needed two independent write gates, a plan/verify/transaction protocol, `SQLITE_BUSY` retries and
+  conflict reports, because Eternal may write concurrently;
+- a mistake could detach favorites (`songStars`) from songs;
+- it produced a very large change set and repeated merge conflicts.
+
+The current design uses the filesystem as the integration point:
+
+1. The tracker renames `old.mp3` → `Artist - Song.mp3`.
+2. Karaoke Eternal's normal library scan sees a new file, parses it and updates its database exactly as
+   for a manual rename.
+3. The tracker never opens `database.sqlite3`.
+
+The cost is latency: Eternal notices a rename on its next scan. That is identical to an admin renaming
+the file by hand and is an accepted trade-off for a much smaller, safer service.
+
+The provider feed does not need Eternal at all: it is keyed on normalized artist/title and filenames.
+
+## 3. Process architecture
+
+```text
+src/index.ts                 composition root: config, repo, scanner, curation, auth, HTTP, scan loop
+├─ src/scanner/**            pure filesystem scan → ScanOutcome (units + issues)
+├─ src/db/**                 SQLite persistence (node:sqlite), migrations
+├─ src/curation/**           queue, filename planning, rename execution, approvals, locks
+│  ├─ filename.ts            sanitization + target path plan (pure)
+│  ├─ renameExecutor.ts      ordered renames with rollback (injectable filesystem)
+│  └─ curationService.ts     workflow + verification + audit trail
+├─ src/auth/**               argon2id, HS256 JWT sessions, cookies
+├─ src/service.ts            scan orchestration + provider-facing read model
+└─ src/api/**                public routes, admin routes, SPA static serving
+```
+
+The scanner has no database dependency and is deterministic for a fixed tree. The curation service is
+the only module that writes to the media folder. The repository is the only module that runs SQL.
+
+## 4. Schema
+
+Migrations live in `src/db/migrations.ts` and are versioned with `PRAGMA user_version`. Never edit a
+released migration; append a new one.
+
+Version 2 is a programmatic migration for databases created by the PR #6 preview. That implementation
+also used `user_version = 1`, but its `tracked_media` table had `current_abs_path`/`eternal_*` columns
+and its `rename_events` table had `applied_to_eternal`/`error` instead of `performed_by`. Because the
+version number matches, a plain version-1 migration would be skipped and preparing the new statements
+would fail. Version 2 detects the legacy columns, copies the useful rows into new tables, maps the
+obsolete `unlinked` status to `active`, drops the Eternal-only columns, recreates the indexes and adds
+the curation tables. Foreign-key enforcement is disabled only while migrations run and the connection
+runs `PRAGMA foreign_key_check` afterwards.
+
+### `tracked_media`
+
+One row per logical unit.
+
+| Column | Notes |
+| --- | --- |
+| `id` | Primary key. |
+| `unit_fingerprint` | UNIQUE content fingerprint of the whole unit. |
+| `media_kind` | `single` or `pair`. |
+| `size_bytes_total` | Primary + sidecar size. |
+| `current_rel_path`, `current_filename` | Where the primary file is now (POSIX relative path). |
+| `original_rel_path`, `original_filename` | Where it was first seen. **Never updated.** |
+| `current_sidecar_*`, `original_sidecar_*` | Same for the `.cdg` half of a pair. |
+| `current_artist`, `current_title`, `original_artist`, `original_title` | Parsed at first sight; `current_*` follows curated names. |
+| `last_mtime` | Whole seconds; diagnostics only, never used for identity. |
+| `first_seen_at`, `last_seen_at` | ISO-8601. |
+| `status` | `active` (complete, on disk), `missing`, `conflict`, `incomplete`. |
+| `created_at`, `updated_at` | ISO-8601. |
+
+### `tracked_media_files`
+
+One row per physical file (1 for a single, 2 for a pair): `role` (`single`/`audio`/`sidecar`),
+`file_hash` (UNIQUE), size, current/original paths and filenames, mtime. Matching a scan result to a
+tracked row uses `unit_fingerprint` first, then any file hash.
+
+### `rename_events`
+
+Audit trail: unit, role, old/new relative paths, `performed_by` (`scanner` for external moves, `auto`
+for auto-approval, otherwise the admin username), `detected_at`. Rows are never deleted.
+
+### `scan_runs` and `scan_issues`
+
+Scan telemetry and the currently open incomplete/ambiguous groups. A group of files that cannot form a
+complete unit has no `tracked_media` row, so its paths, detail and resolution timestamp live in
+`scan_issues`. Open issues are unique by `(kind, rel_paths)`.
+
+### `curation_queue`
+
+One row per tracked unit (`tracked_media_id` UNIQUE): status (`pending`, `approved`, `auto_approved`,
+`skipped`, `conflict`, `incomplete`), proposed and approved artist/title/filenames, auto-approval
+reason, reviewer/timestamp, notes.
+
+### `known_artists`
+
+Normalized `artist_key` (UNIQUE), display casing from the first approval, first approval timestamp and
+`approve_count`. Auto-approval consults this table.
+
+### `locks`
+
+`tracked_media_id` (PK), `acquired_at`, `expires_at`, `holder`. A 60-second TTL prevents two approvals
+of the same unit (or an approval and a scanner pass) from touching the same files. Expired locks are
+replaced by the next acquirer.
+
+## 5. Fingerprints and identity
+
+`file_hash = sha256("<size>:<firstChunkHash>:<lastChunkHash>")`; files up to two chunks are hashed once.
+`unit_fingerprint` combines the file hashes (`pair` includes both). mtime is never part of identity, so
+touching a file does not create a new unit.
+
+Consequences:
+
+- a content-identical move/rename keeps the same unit and is recorded as a rename;
+- a re-encode, retag or edited sidecar changes content and becomes a new unit (the old one becomes
+  `missing`);
+- byte-identical duplicates in one scan cannot be disambiguated: the service tracks one unit with
+  `status = conflict` and does not rename anything.
+
+## 6. Scan algorithm
+
+```text
+start scan_run
+scan MEDIA_ROOT (skip symlinks, unsupported extensions)
+for each unit:
+  existing = by unit_fingerprint, else by any file_hash
+  if duplicate fingerprint in this scan → track one conflict unit; never rename
+  if no existing → insert unit (active) + files; create queue entry (maybe auto-approve)
+  else if unit has a live approval lock → skip it (the next scan sees the curated path)
+  else if paths changed → update current_*; record one rename_event per file (performed_by=scanner)
+  else → touch; upsert file rows; refresh fingerprint/media kind if content changed; heal status
+persist scan issues; flag tracked units whose hashes appear in an issue as conflict/incomplete
+mark every tracked unit not seen this scan as missing
+finish scan_run
+```
+
+Status healing is deliberately conservative: a unit that is complete again becomes `active`, but a
+curated (`approved`) queue row is never re-opened by the scanner. An external move of an approved file
+keeps the approval for audit; the next approval is a new decision.
+
+## 7. Curation algorithm
+
+### 7.1 Approval
+
+```text
+load queue item + unit
+require status pending (or auto_approved for the auto path)
+require unit.status == active and, for pairs, a tracked sidecar
+validate artist/title, build "{artist} - {title}" (sanitize, collapse, cap)
+acquire lock (60 s TTL)                       → 409 if another holder
+verify tracked files: exist, regular files, size still matches the scan
+verify collisions:
+  target not already on disk (case-only rename of the same inode is allowed)
+  target not used by another unit (case-insensitive)
+rename:
+  no case-only → sidecar then audio/single; rollback completed renames on failure
+  case-only    → all files via a unique ".tracker-tmp" name, then to the final name
+persist in one SQLite transaction:
+  update current_* paths/filenames/artist/title
+  queue → approved/auto_approved + approved_* + reviewer + timestamp
+  rename_events (one per moved file)
+  upsert known_artists
+release lock
+```
+
+If the SQLite transaction fails after the files moved, the service renames every file back (best
+effort), records the error in `curation_queue.notes`, keeps the item pending and returns 500.
+
+### 7.2 Filename construction
+
+The base name is always `{artist} - {title}`, with each part sanitized independently. The extension is
+the file's current extension (case preserved). For pairs both files use the same base name; this is
+non-negotiable because Karaoke Eternal will not pair an `.mp3` and `.cdg` whose base names differ.
+
+Directories are never changed: `sub/dir/old.mp3` becomes `sub/dir/Artist - Song.mp3`. The tracker cannot
+move a file between library folders, so a curated name cannot create a cross-folder collision.
+
+Case-only changes go through a temporary name because Windows and default macOS filesystems are
+case-insensitive: `song.mp3 → Song.mp3` is otherwise a no-op or a collision. Temporary names end in
+`.tracker-tmp` (an unsupported media extension), so a concurrent scan cannot mistake them for media.
+
+### 7.3 Auto-approval
+
+New unit → parse artist/title → normalize the artist key (`normalizeLookupKey`: lowercase, diacritics
+folded, punctuation collapsed, leading/trailing articles removed). If the key exists in
+`known_artists` and is not in `AUTO_APPROVE_BLOCKLIST`, insert the queue row as `auto_approved` and run
+the exact same approval flow with `reviewer = auto` and the stored display casing. Any failure sets the
+row back to `pending` and puts the reason in `notes`; auto-approval never hides an item.
+
+### 7.4 Artist suggestions and duplicate prevention
+
+`GET /admin/api/artists` returns the union of known artists, approved names, tracked `current_artist`
+and `original_artist` values, and proposed queue names. Rows are grouped by normalized key with a
+priority (known first), so one artist always gets the canonical known spelling, then sorted
+alphabetically. The SPA renders that list as an accessible combobox: focusing shows the whole list (the
+card is pre-filled with the parsed name), typing filters it prefix-first, and keyboard/touch selection
+fills the canonical spelling.
+
+Approval also canonicalizes server-side: if the typed artist normalizes to a `known_artists` key, the
+stored display casing is used for the filename and the known-artist upsert instead of creating a second
+entry. The SPA additionally flags an exact normalized duplicate ("This matches existing artist X") and
+a one-edit near match ("Similar to existing artist X; if this is a typo…"). Near matches are only a
+hint; they never rewrite a genuinely new artist automatically.
+
+## 8. Provider dedupe feed
+
+`GET /api/tracked/original-names` returns units with `status != missing` (plus `generatedAt`). Each unit
+carries both original and current artist/title/filenames, plus precomputed normalized keys:
+
+- `artistTitleKeys`: normalized `artist\ntitle` combinations of original and current values;
+- `filenameKeys`: normalized filenames with and without extension, for both halves.
+
+Providers normalize their search results with the same algorithm and hide a result on any key match.
+Because the **original** names are immutable and always included, a curated rename does not resurrect
+the song in search. Because `missing` units are excluded, deleting a file makes it downloadable again
+(as it should).
+
+## 9. Security
+
+- Admin auth: one account, argon2id hash (`m=64 MiB`, `t=3`, `p=4`), HS256 session JWTs in an HttpOnly,
+  SameSite=Strict cookie, 8 h sliding expiry, `Secure` opt-in for TLS terminators.
+- CSRF: SameSite=Strict **and** `X-Requested-With: XMLHttpRequest` on every mutating admin request.
+- No CORS: the SPA and API are same-origin in production; Vite proxies in development.
+- The provider feed is unauthenticated by design (internal Docker network, filenames only). Do not
+  expose the tracker port publicly without a reverse proxy.
+- Admin API errors are JSON and never include SQL or stack traces; 5xx errors are logged server-side.
+
+## 10. Failure modes and recovery
+
+| Failure | Behaviour |
+| --- | --- |
+| File deleted after scan | Approval refuses (409); next scan marks the unit missing. |
+| Target filename appears | Approval refuses (409); nothing is renamed. |
+| Rename fails mid-pair | Completed renames are rolled back; queue stays pending with notes. |
+| Process killed mid-pair | One half may remain renamed; next scan reports an incomplete/conflict group. Manual repair. |
+| SQLite write fails after rename | Files are renamed back (best effort), queue notes the error, 500. |
+| Tracker database lost | Rescan rebuilds fingerprints/queue; files already curated are adopted by their current names. |
+| Concurrent approvals | SQLite advisory lock; second request gets 409. |
+| Scanner overlaps an approval | Scanner skips units with a live lock. |
+| Provider cannot reach tracker | Providers fall back to unfiltered search (one warning per cache period). |
+
+## 11. Out of scope / future work
+
+- Preserving Karaoke Eternal song IDs or favorites across renames (would require touching its DB —
+  explicitly out of scope now).
+- Bulk approve/rename from the UI (would need a job queue and progress reporting).
+- Watching the filesystem (chokidar) instead of polling.
+- Multiple libraries / multiple `MEDIA_ROOT`s.
+- Storing extracted tags instead of parsing filenames.

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark light" />
+    <meta
+      name="description"
+      content="Admin curation for the Karaoke Eternal media tracker: review, rename, approve and track karaoke media."
+    />
+    <title>Karaoke Eternal Media Tracker</title>
+    <script>
+      // Apply the persisted theme before first paint so a light-mode admin never
+      // sees a dark flash. Keep the storage key in sync with src/theme.tsx.
+      (function () {
+        try {
+          var theme = window.localStorage.getItem('tracker-theme');
+          var useDark = theme !== 'light';
+          document.documentElement.classList.toggle('dark', useDark);
+        } catch (error) {
+          document.documentElement.classList.add('dark');
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

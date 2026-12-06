@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import fs from 'node:fs/promises';
-import type { Server } from 'node:http';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -54,6 +54,23 @@ async function listen(app: Express): Promise<{ server: Server; base: string }> {
   const address = server.address();
   if (address === null || typeof address === 'string') throw new Error('server has no port');
   return { server, base: `http://127.0.0.1:${address.port}` };
+}
+
+/** A loopback stand-in for the media-tracker service; no test ever leaves the machine. */
+async function listenTracker(
+  handler: (req: IncomingMessage, res: ServerResponse) => void,
+): Promise<{ server: Server; base: string }> {
+  const server = createServer(handler);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  if (address === null || typeof address === 'string') throw new Error('tracker server has no port');
+  return { server, base: `http://127.0.0.1:${address.port}` };
+}
+
+async function closeServer(server: Server): Promise<void> {
+  server.closeAllConnections();
+  await new Promise<void>((resolve) => server.close(() => resolve()));
 }
 
 async function collectStates(
@@ -470,5 +487,62 @@ describe('authentication', () => {
       body: JSON.stringify({ query: 'rick astley' }),
     });
     assert.equal(searchResponse.status, 200);
+  });
+});
+
+describe('media tracker filtering', () => {
+  const trackedUnit = {
+    trackedMediaId: 1,
+    mediaKind: 'pair',
+    status: 'active',
+    originalFilename: 'Rick Astley - Never Gonna Give You Up.mp3',
+    currentFilename: 'Rick Astley - Never Gonna Give You Up.mp3',
+    originalSidecarFilename: 'Rick Astley - Never Gonna Give You Up.cdg',
+    currentSidecarFilename: 'Rick Astley - Never Gonna Give You Up.cdg',
+    originalArtist: 'Rick Astley',
+    originalTitle: 'Never Gonna Give You Up',
+    currentArtist: 'Rick Astley',
+    currentTitle: 'Never Gonna Give You Up',
+    artistTitleKeys: ['rick astley\nnever gonna give you up'],
+    filenameKeys: [
+      'rick astley never gonna give you up mp3',
+      'rick astley never gonna give you up',
+      'rick astley never gonna give you up cdg',
+    ],
+  };
+
+  it('hides search results the tracker already has on disk', async () => {
+    const tracker = await listenTracker((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ generatedAt: new Date().toISOString(), units: [trackedUnit] }));
+    });
+
+    const harness = await startHarness(new FakeDownloader(), { MEDIA_TRACKER_URL: tracker.base });
+    try {
+      const results = await search(harness.base, 'rick astley');
+      assert.deepEqual(
+        results.map((result) => result.title),
+        ['Together Forever'],
+      );
+    } finally {
+      await stopHarness(harness);
+      await closeServer(tracker.server);
+    }
+  });
+
+  it('keeps searching, unfiltered, when the tracker is unavailable', async () => {
+    const tracker = await listenTracker((_req, res) => {
+      res.writeHead(503, { 'content-type': 'application/json' });
+      res.end('{"error":"starting up"}');
+    });
+
+    const harness = await startHarness(new FakeDownloader(), { MEDIA_TRACKER_URL: tracker.base });
+    try {
+      const results = await search(harness.base, 'rick astley');
+      assert.equal(results.length, 2);
+    } finally {
+      await stopHarness(harness);
+      await closeServer(tracker.server);
+    }
   });
 });

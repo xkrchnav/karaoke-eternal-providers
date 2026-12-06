@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { once } from 'node:events';
-import type { Server } from 'node:http';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -69,6 +69,37 @@ async function listen(app: Express): Promise<{ server: Server; base: string }> {
   const address = server.address();
   if (address === null || typeof address === 'string') throw new Error('server has no port');
   return { server, base: `http://127.0.0.1:${address.port}` };
+}
+
+/** A loopback stand-in for the media-tracker service; no test ever leaves the machine. */
+async function listenTracker(
+  handler: (req: IncomingMessage, res: ServerResponse) => void,
+): Promise<{ server: Server; base: string }> {
+  const server = createServer(handler);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  if (address === null || typeof address === 'string') throw new Error('tracker server has no port');
+  return { server, base: `http://127.0.0.1:${address.port}` };
+}
+
+async function closeServer(server: Server): Promise<void> {
+  server.closeAllConnections();
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+}
+
+async function streamedSearch(base: string, query: string): Promise<Array<Record<string, unknown>>> {
+  const response = await fetch(`${base}/api/song/v0/search`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ query }),
+  });
+  assert.equal(response.status, 200);
+  const text = await response.text();
+  return text
+    .split('\n')
+    .filter((line) => line.trim() !== '')
+    .flatMap((line) => JSON.parse(line) as Array<Record<string, unknown>>);
 }
 
 async function collectStates(
@@ -417,5 +448,73 @@ describe('authentication', () => {
       body: JSON.stringify({ query: 'test' }),
     });
     assert.equal(response.status, 200);
+  });
+});
+
+describe('media tracker filtering', () => {
+  const trackedUnit = {
+    trackedMediaId: 1,
+    mediaKind: 'single',
+    status: 'active',
+    originalFilename: 'Rick Astley - Never Gonna Give You Up.mp4',
+    currentFilename: 'Rick Astley - Never Gonna Give You Up.mp4',
+    originalSidecarFilename: null,
+    currentSidecarFilename: null,
+    originalArtist: 'Rick Astley',
+    originalTitle: 'Never Gonna Give You Up',
+    currentArtist: 'Rick Astley',
+    currentTitle: 'Never Gonna Give You Up',
+    artistTitleKeys: ['rick astley\nnever gonna give you up'],
+    filenameKeys: ['rick astley never gonna give you up mp4', 'rick astley never gonna give you up'],
+  };
+
+  async function searchWithTracker(mediaTrackerUrl: string): Promise<Array<Record<string, unknown>>> {
+    const mediaDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ke-provider-tracker-'));
+    const config = loadConfig({
+      MEDIA_ROOT: mediaDir,
+      TMP_DIR: path.join(mediaDir, '.tmp'),
+      LOG_LEVEL: 'silent',
+      MEDIA_TRACKER_URL: mediaTrackerUrl,
+    });
+    const { app } = createApp({ config, downloader: new FakeDownloader() });
+    const { server, base } = await listen(app);
+
+    try {
+      return await streamedSearch(base, 'rick astley');
+    } finally {
+      await closeServer(server);
+      await fs.rm(mediaDir, { recursive: true, force: true });
+    }
+  }
+
+  it('hides search results the tracker already has on disk', async () => {
+    const tracker = await listenTracker((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ generatedAt: new Date().toISOString(), units: [trackedUnit] }));
+    });
+
+    try {
+      const results = await searchWithTracker(tracker.base);
+      assert.deepEqual(
+        results.map((result) => result.title),
+        ['Together Forever'],
+      );
+    } finally {
+      await closeServer(tracker.server);
+    }
+  });
+
+  it('keeps searching, unfiltered, when the tracker is unavailable', async () => {
+    const tracker = await listenTracker((_req, res) => {
+      res.writeHead(503, { 'content-type': 'application/json' });
+      res.end('{"error":"starting up"}');
+    });
+
+    try {
+      const results = await searchWithTracker(tracker.base);
+      assert.equal(results.length, 2);
+    } finally {
+      await closeServer(tracker.server);
+    }
   });
 });

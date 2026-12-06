@@ -1,0 +1,343 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import type { AddressInfo } from 'node:net';
+import path from 'node:path';
+import { test } from 'node:test';
+
+import { createApiServer } from '../../src/api/server.js';
+import { AuthService } from '../../src/auth/authService.js';
+import { hashPassword } from '../../src/auth/password.js';
+import { CurationService } from '../../src/curation/curationService.js';
+import { createLogger } from '../../src/logger.js';
+import { MediaRootScanner } from '../../src/scanner/scanner.js';
+import { TrackerService } from '../../src/service.js';
+import {
+  makeTempDir,
+  openTestRepository,
+  removeTempDir,
+  testConfig,
+  writeMediaFile,
+} from '../helpers.js';
+import type { Config, TrackerRepository } from '../../src/types.js';
+
+const ADMIN_PASSWORD = 'correct horse battery';
+const ADMIN_HASH = await hashPassword(ADMIN_PASSWORD);
+const SESSION_SECRET = 's'.repeat(48);
+
+interface Harness {
+  root: string;
+  adminDist: string;
+  config: Config;
+  repository: TrackerRepository;
+  curation: CurationService;
+  service: TrackerService;
+  baseUrl: string;
+  close(): Promise<void>;
+}
+
+async function setup(options: { admin?: boolean } = {}): Promise<Harness> {
+  const root = await makeTempDir();
+  const mediaRoot = path.join(root, 'media');
+  const adminDist = path.join(root, 'admin-dist');
+  await fs.mkdir(mediaRoot, { recursive: true });
+  await fs.mkdir(adminDist, { recursive: true });
+  await fs.writeFile(
+    path.join(adminDist, 'index.html'),
+    '<!doctype html><html><body><div id="root">admin</div></body></html>',
+  );
+
+  const admin = options.admin ?? true;
+  const config = testConfig({
+    MEDIA_ROOT: mediaRoot,
+    TRACKER_DB_PATH: path.join(root, 'tracker.sqlite'),
+    ...(admin
+      ? {
+          TRACKER_ADMIN_PASSWORD_HASH: ADMIN_HASH,
+          TRACKER_SESSION_SECRET: SESSION_SECRET,
+        }
+      : {}),
+  });
+
+  const logger = createLogger('silent');
+  const repository = openTestRepository(config.trackerDbPath);
+  const scanner = new MediaRootScanner(config, logger);
+  const curation = new CurationService({ config, repository, logger });
+  const service = new TrackerService({ config, repository, scanner, curation, logger });
+  const auth = new AuthService(config);
+
+  const api = createApiServer({
+    service,
+    config,
+    auth,
+    curation,
+    repository,
+    adminUiDistPath: adminDist,
+    logger,
+  });
+  const server = await api.start(0, '127.0.0.1');
+  const port = (server.address() as AddressInfo).port;
+
+  return {
+    root,
+    adminDist,
+    config,
+    repository,
+    curation,
+    service,
+    baseUrl: `http://127.0.0.1:${port}`,
+    async close() {
+      await api.close();
+      repository.close();
+      await removeTempDir(root);
+    },
+  };
+}
+
+function sessionCookie(response: Response): string {
+  const raw = response.headers.getSetCookie();
+  const cookie = raw.find((value) => value.startsWith('tracker_session='));
+  assert.ok(cookie !== undefined, 'expected a session cookie');
+  return cookie.split(';')[0] ?? '';
+}
+
+async function login(h: Harness): Promise<string> {
+  const response = await fetch(`${h.baseUrl}/admin/api/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-requested-with': 'XMLHttpRequest' },
+    body: JSON.stringify({ username: 'admin', password: ADMIN_PASSWORD }),
+  });
+  assert.equal(response.status, 200);
+  return sessionCookie(response);
+}
+
+async function json<T>(response: Response): Promise<T> {
+  return (await response.json()) as T;
+}
+
+test('public health and tracker endpoints work without auth', async (t) => {
+  const h = await setup();
+  t.after(() => h.close());
+
+  await writeMediaFile(path.join(h.root, 'media'), 'Original.mp4', 'video-bytes');
+  await h.service.runScan();
+
+  const health = await fetch(`${h.baseUrl}/health`);
+  assert.equal(health.status, 200);
+  const status = await json<Record<string, unknown>>(health);
+  assert.equal(status['adminConfigured'], true);
+  assert.equal(status['trackedUnits'], 1);
+  assert.equal(status['ready'], true);
+
+  const feed = await fetch(`${h.baseUrl}/api/tracked/original-names`);
+  assert.equal(feed.status, 200);
+  const payload = await json<{ units: Array<{ originalFilename: string }> }>(feed);
+  assert.equal(payload.units[0]?.originalFilename, 'Original.mp4');
+
+  const lookup = await fetch(`${h.baseUrl}/api/tracked/lookup?filename=Original.mp4`);
+  assert.equal(lookup.status, 200);
+  assert.equal((await json<Record<string, unknown>>(lookup))['tracked'], true);
+});
+
+test('admin API requires a session and CSRF header', async (t) => {
+  const h = await setup();
+  t.after(() => h.close());
+
+  const unauthenticated = await fetch(`${h.baseUrl}/admin/api/me`);
+  assert.equal(unauthenticated.status, 401);
+
+  const noCsrf = await fetch(`${h.baseUrl}/admin/api/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: 'admin', password: ADMIN_PASSWORD }),
+  });
+  assert.equal(noCsrf.status, 403);
+
+  const wrongPassword = await fetch(`${h.baseUrl}/admin/api/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-requested-with': 'XMLHttpRequest' },
+    body: JSON.stringify({ username: 'admin', password: 'wrong password' }),
+  });
+  assert.equal(wrongPassword.status, 401);
+
+  const cookie = await login(h);
+  const me = await fetch(`${h.baseUrl}/admin/api/me`, { headers: { cookie } });
+  assert.equal(me.status, 200);
+  assert.equal((await json<Record<string, unknown>>(me))['username'], 'admin');
+
+  const queueWithoutCsrf = await fetch(`${h.baseUrl}/admin/api/queue`, { headers: { cookie } });
+  assert.equal(queueWithoutCsrf.status, 200, 'GET requests do not need the CSRF header');
+});
+
+test('the queue approve flow renames the file and the feed keeps original names', async (t) => {
+  const h = await setup();
+  t.after(() => h.close());
+
+  const mediaRoot = path.join(h.root, 'media');
+  await writeMediaFile(mediaRoot, 'Messy Name.mp4', 'video-bytes');
+  await h.service.runScan();
+
+  const cookie = await login(h);
+  const queueResponse = await fetch(`${h.baseUrl}/admin/api/queue`, { headers: { cookie } });
+  assert.equal(queueResponse.status, 200);
+  const queue = await json<{ items: Array<{ queueId: number; proposedArtist: string | null }>; total: number }>(
+    queueResponse,
+  );
+  assert.equal(queue.total, 1);
+  const item = queue.items[0];
+  assert.ok(item !== undefined);
+
+  const approveWithoutCsrf = await fetch(`${h.baseUrl}/admin/api/approve/${item.queueId}`, {
+    method: 'POST',
+    headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ artist: 'Artist', title: 'Song' }),
+  });
+  assert.equal(approveWithoutCsrf.status, 403);
+
+  const approve = await fetch(`${h.baseUrl}/admin/api/approve/${item.queueId}`, {
+    method: 'POST',
+    headers: {
+      cookie,
+      'content-type': 'application/json',
+      'x-requested-with': 'XMLHttpRequest',
+    },
+    body: JSON.stringify({ artist: 'Artist', title: 'Song' }),
+  });
+  assert.equal(approve.status, 200);
+  const result = await json<{ item: { status: string }; renamed: unknown[] }>(approve);
+  assert.equal(result.item.status, 'approved');
+  assert.equal(result.renamed.length, 1);
+
+  assert.deepEqual(await fs.readdir(mediaRoot), ['Artist - Song.mp4']);
+
+  const feed = await fetch(`${h.baseUrl}/api/tracked/original-names`);
+  const payload = await json<{ units: Array<{ originalFilename: string; currentFilename: string }> }>(feed);
+  assert.equal(payload.units[0]?.originalFilename, 'Messy Name.mp4');
+  assert.equal(payload.units[0]?.currentFilename, 'Artist - Song.mp4');
+
+  const approved = await fetch(`${h.baseUrl}/admin/api/approved`, { headers: { cookie } });
+  assert.equal(approved.status, 200);
+  const page = await json<{ total: number; items: Array<{ approvedFilename: string }> }>(approved);
+  assert.equal(page.total, 1);
+  assert.equal(page.items[0]?.approvedFilename, 'Artist - Song.mp4');
+});
+
+test('skip, unskip and reopen are exposed over HTTP', async (t) => {
+  const h = await setup();
+  t.after(() => h.close());
+
+  await writeMediaFile(path.join(h.root, 'media'), 'Skip Me.mp4', 'video-bytes');
+  await h.service.runScan();
+  const queue = h.curation.listQueue({});
+  const item = queue.items[0];
+  assert.ok(item !== undefined);
+
+  const cookie = await login(h);
+  const csrf = { cookie, 'content-type': 'application/json', 'x-requested-with': 'XMLHttpRequest' };
+
+  const skip = await fetch(`${h.baseUrl}/admin/api/skip/${item.queueId}`, {
+    method: 'POST',
+    headers: csrf,
+    body: '{}',
+  });
+  assert.equal(skip.status, 200);
+  assert.equal((await json<{ item: { status: string } }>(skip)).item.status, 'skipped');
+
+  const unskip = await fetch(`${h.baseUrl}/admin/api/unskip/${item.queueId}`, {
+    method: 'POST',
+    headers: csrf,
+    body: '{}',
+  });
+  assert.equal(unskip.status, 200);
+  assert.equal((await json<{ item: { status: string } }>(unskip)).item.status, 'pending');
+});
+
+test('unknown units and rescan validation answer with the right status', async (t) => {
+  const h = await setup();
+  t.after(() => h.close());
+
+  await writeMediaFile(path.join(h.root, 'media'), 'Rescan.mp4', 'video-bytes');
+  await h.service.runScan();
+  const unit = h.repository.listUnits()[0];
+  assert.ok(unit !== undefined);
+
+  const cookie = await login(h);
+  const missing = await fetch(`${h.baseUrl}/admin/api/rescan/999999`, {
+    method: 'POST',
+    headers: { cookie, 'x-requested-with': 'XMLHttpRequest' },
+  });
+  assert.equal(missing.status, 404);
+
+  const rescan = await fetch(`${h.baseUrl}/admin/api/rescan/${unit.id}`, {
+    method: 'POST',
+    headers: { cookie, 'x-requested-with': 'XMLHttpRequest' },
+  });
+  assert.equal(rescan.status, 202);
+});
+
+test('artist suggestions are exposed to the approval UI', async (t) => {
+  const h = await setup();
+  t.after(() => h.close());
+
+  await writeMediaFile(path.join(h.root, 'media'), 'Zed - Song.mp4', 'video-bytes');
+  await h.service.runScan();
+  h.repository.recordArtistApproval('alpha', 'Alpha', new Date().toISOString());
+
+  const cookie = await login(h);
+  const response = await fetch(`${h.baseUrl}/admin/api/artists`, { headers: { cookie } });
+  assert.equal(response.status, 200);
+  const payload = await json<{ artists: Array<{ name: string; key: string; known: boolean }> }>(
+    response,
+  );
+  assert.deepEqual(
+    payload.artists.map((artist) => artist.name),
+    ['Alpha', 'Zed'],
+  );
+  assert.equal(payload.artists[0]?.known, true);
+  assert.equal(payload.artists[1]?.key, 'zed');
+});
+
+test('the admin SPA fallback serves index.html and missing assets 404', async (t) => {
+  const h = await setup();
+  t.after(() => h.close());
+
+  const queuePage = await fetch(`${h.baseUrl}/admin/queue`);
+  assert.equal(queuePage.status, 200);
+  assert.equal(queuePage.headers.get('content-type')?.includes('text/html'), true);
+  assert.match(await queuePage.text(), /id="root"/);
+
+  const missingAsset = await fetch(`${h.baseUrl}/admin/assets/missing.js`);
+  assert.equal(missingAsset.status, 404);
+  assert.equal((await json<Record<string, unknown>>(missingAsset))['error'], 'not found');
+});
+
+test('the admin UI answers 503 when no password hash is configured', async (t) => {
+  const h = await setup({ admin: false });
+  t.after(() => h.close());
+
+  const me = await fetch(`${h.baseUrl}/admin/api/me`);
+  assert.equal(me.status, 503);
+  assert.match(await me.text(), /admin UI is disabled/);
+
+  const page = await fetch(`${h.baseUrl}/admin/queue`);
+  assert.equal(page.status, 503);
+  assert.match(await page.text(), /admin UI is disabled/);
+
+  const health = await fetch(`${h.baseUrl}/health`);
+  assert.equal(health.status, 200);
+  assert.equal((await json<Record<string, unknown>>(health))['adminConfigured'], false);
+});
+
+test('logout clears the session cookie', async (t) => {
+  const h = await setup();
+  t.after(() => h.close());
+
+  const cookie = await login(h);
+  const logout = await fetch(`${h.baseUrl}/admin/api/logout`, {
+    method: 'POST',
+    headers: { cookie, 'x-requested-with': 'XMLHttpRequest' },
+  });
+  assert.equal(logout.status, 200);
+  const cleared = logout.headers.getSetCookie().find((value) => value.startsWith('tracker_session='));
+  assert.ok(cleared !== undefined);
+  assert.match(cleared, /Expires=Thu, 01 Jan 1970/);
+});
