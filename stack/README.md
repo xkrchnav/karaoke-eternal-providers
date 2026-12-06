@@ -6,9 +6,9 @@ monorepo and the optional **media tracker**, sharing one karaoke library:
 | Service | Image | Host port |
 | --- | --- | --- |
 | `karaoke-eternal` | `radrootllc/karaoke-eternal:latest` | `8080` (`KARAOKE_PORT`) |
-| `provider` | `ghcr.io/xkrchnav/karaoke-eternal-youtube-provider:0.1` | `3030` (`YOUTUBE_PROVIDER_PORT`) |
-| `provider-archive` | `ghcr.io/xkrchnav/karaoke-eternal-archive-provider:0.1` | `3031` (`ARCHIVE_PROVIDER_PORT`) |
-| `media-tracker` | `ghcr.io/xkrchnav/karaoke-eternal-media-tracker:latest` | `4300` (`MEDIA_TRACKER_PORT`) |
+| `provider` | `ghcr.io/xkrchnav/karaoke-eternal-youtube-provider:0.2` | `3030` (`YOUTUBE_PROVIDER_PORT`) |
+| `provider-archive` | `ghcr.io/xkrchnav/karaoke-eternal-archive-provider:0.2` | `3031` (`ARCHIVE_PROVIDER_PORT`) |
+| `media-tracker` | `ghcr.io/xkrchnav/karaoke-eternal-media-tracker:0.2` | `4300` (`MEDIA_TRACKER_PORT`) |
 | `pot-provider` | optional `brainicism/bgutil-ytdlp-pot-provider` | `4416` (`POT_PROVIDER_PORT`) |
 
 Both providers mount the same media folder at `/mnt/karaoke`, and Karaoke Eternal sees that folder at
@@ -37,7 +37,7 @@ docker compose ps
 
 Open <http://localhost:8080>, create the admin account, then configure the providers (below).
 
-> The `0.1` provider images are public. If a pull is denied for a later tag, open that package under
+> The `0.2` images are published by the `v0.2.0` release. If a pull is denied, open that package under
 > the repository owner's **Packages** tab → *Package settings* → *Change visibility* → **Public**, or
 > run `docker login ghcr.io`. The local build below works without GHCR.
 
@@ -52,9 +52,8 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 ```
 
 This overrides the published images with `karaoke-eternal-youtube-provider:local`,
-`karaoke-eternal-archive-provider:local` and `karaoke-eternal-media-tracker:local`. Before the first
-release publishes the tracker image, this local build is the only way to run it. Rebuild after
-changing source:
+`karaoke-eternal-archive-provider:local` and `karaoke-eternal-media-tracker:local`. Use this when
+developing or when a published tag is not available yet. Rebuild after changing source:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.build.yml build provider provider-archive media-tracker
@@ -107,9 +106,9 @@ Everything is optional; [`.env.example`](./.env.example) documents every value.
 | --- | --- | --- |
 | `KARAOKE_PORT` | `8080` | Host port for the Karaoke Eternal UI. |
 | `KARAOKE_IMAGE` | `radrootllc/karaoke-eternal:latest` | Karaoke Eternal image. |
-| `YOUTUBE_PROVIDER_TAG` | `0.1` | Published YouTube provider image tag. |
-| `ARCHIVE_PROVIDER_TAG` | `0.1` | Published archive.org provider image tag. |
-| `MEDIA_TRACKER_TAG` | `latest` | Published media tracker image tag. |
+| `YOUTUBE_PROVIDER_TAG` | `0.2` | Published YouTube provider image tag. |
+| `ARCHIVE_PROVIDER_TAG` | `0.2` | Published archive.org provider image tag. |
+| `MEDIA_TRACKER_TAG` | `0.2` | Published media tracker image tag. |
 | `YOUTUBE_PROVIDER_PORT` | `3030` | Host port for the YouTube provider. |
 | `ARCHIVE_PROVIDER_PORT` | `3031` | Host port for the archive.org provider. |
 | `MEDIA_TRACKER_PORT` | `4300` | Host port for the media tracker API. |
@@ -318,7 +317,7 @@ You can also set `PUID`/`PGID` to the owner of that folder, or `chown -R 1000:10
 | Symptom | Fix |
 | --- | --- |
 | `pull access denied` / `denied` for a provider image | The GHCR package is still private. Make it public, `docker login ghcr.io`, or use the local build override. |
-| `pull access denied` for `karaoke-eternal-media-tracker` | The tracker image is published by the next release; until then build it locally with `docker-compose.build.yml`, or set `MEDIA_TRACKER_TAG` to a published version. |
+| `pull access denied` for `karaoke-eternal-media-tracker` | The tracker image is published by the `v0.2.0` release. If the pull still fails, build it locally with `docker-compose.build.yml`, or set `MEDIA_TRACKER_TAG` to a published version. |
 | `port is already allocated` | Another stack owns 8080/3030/3031/4300. Stop it, or change `KARAOKE_PORT` / `YOUTUBE_PROVIDER_PORT` / `ARCHIVE_PROVIDER_PORT` / `MEDIA_TRACKER_PORT` in `.env`. |
 | `container name "/karaoke-eternal" is already in use` | A standalone Karaoke Eternal stack is still running. `docker compose down` there first. |
 | `Provider is unreachable: fetch failed` | The URL must be `http://provider:3030` / `http://provider-archive:3030`. Check from inside Karaoke Eternal: `docker compose exec karaoke-eternal wget -qO- http://provider-archive:3030/api`. |
