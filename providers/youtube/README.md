@@ -187,11 +187,31 @@ startup instead of serving a half-configured provider.
 | `MAX_CONCURRENT_DOWNLOADS` | `2` | Parallel downloads; the rest stay `pending`. |
 | `DOWNLOAD_TIMEOUT_MS` | `1200000` (20 min) | Hard limit per download. |
 | `SEARCH_TIMEOUT_MS` | `30000` | Hard limit per search. |
+| `MEDIA_TRACKER_URL` | *(none)* | Base URL of the optional [media tracker](../../services/media-tracker-service/README.md), e.g. `http://media-tracker:4300`. When set, search results the tracker already has on disk are hidden. Empty disables the feature. |
+| `MEDIA_TRACKER_TIMEOUT_MS` | `1500` | Hard timeout for one tracker request; a slow tracker never delays a search longer than this. |
+| `MEDIA_TRACKER_CACHE_TTL_MS` | `60000` | How long the tracked-songs feed is cached. A failed refresh is retried (and logged) at most once per period. |
 | `LOG_LEVEL` | `info` | `silent`, `error`, `warn`, `info` or `debug` (JSON lines). |
 | `ICON_URL` | YouTube favicon | Absolute URL of the icon shown next to results in Karaoke Eternal's UI. It is loaded by the **browser**, not by the server, so it must be publicly reachable. |
 | `PROVIDER_NAME` | `YouTube Karaoke` | Name shown in `GET /api` and in the Karaoke Eternal provider list. |
 
 `.env.example` contains a ready-to-copy template for Compose.
+
+### Media tracker integration (optional)
+
+The [media tracker](../../services/media-tracker-service/README.md) keeps a fingerprint-based index of
+the karaoke files already in the library. When `MEDIA_TRACKER_URL` is set, the provider fetches
+`GET {MEDIA_TRACKER_URL}/api/tracked/original-names` and hides search results whose normalized
+artist/title or saved filename (`Artist - Title.mp4`) matches a tracked unit. That keeps songs you
+already downloaded out of the search list and avoids downloading the same karaoke video twice.
+
+- The feed is fetched lazily on the first search and cached for `MEDIA_TRACKER_CACHE_TTL_MS`.
+- Units with status `missing` (files deleted from disk) do **not** hide anything; every other status
+  does.
+- The tracker is treated as best-effort: if it is unreachable, slow (beyond
+  `MEDIA_TRACKER_TIMEOUT_MS`) or returns a malformed feed, the search continues **unfiltered**, one
+  warning is logged per cache period, and the request is retried after the period. A tracker outage
+  never breaks searches or downloads.
+- An empty `MEDIA_TRACKER_URL` is the default and changes nothing.
 
 ---
 
@@ -550,6 +570,8 @@ folder at the same path.
 | Icons missing in the UI | `ICON_URL` is not reachable from the singer's browser. | Keep the default, or point `ICON_URL` at an `https` URL your browsers can load (the provider also serves `/public/icons/youtube.svg`). |
 | Every search returns the same handful of results | YouTube throttling or a too-generic query. | Add the artist to the query; check `provider` logs at `LOG_LEVEL=debug`. |
 | Download stalls at 99 % | Merge/remux in progress (no progress events during `processing`). | Wait; the `eta` disappears and the state stays `downloading` until the file is final. |
+| Log says `media tracker unavailable; search results are not filtered` | `MEDIA_TRACKER_URL` points at a stopped/unreachable tracker, or `MEDIA_TRACKER_TIMEOUT_MS` is too low. | Start the `media-tracker` service (`docker compose up -d media-tracker`), or leave `MEDIA_TRACKER_URL` empty to disable filtering. Searches keep working meanwhile. |
+| Songs you already have still appear in search | Tracker is disabled, its feed predates the download, or the artist/title in the tracker do not match. | Check `docker compose logs media-tracker`; the feed refreshes every `MEDIA_TRACKER_CACHE_TTL_MS`. The tracker's `/api/tracked/lookup` endpoint shows what it matched. |
 
 Logs are JSON lines on stdout; `docker compose logs -f provider` shows the failing yt-dlp error text
 verbatim, which is usually more specific than the message Karaoke Eternal displays.

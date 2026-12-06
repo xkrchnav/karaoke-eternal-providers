@@ -37,8 +37,17 @@ export interface Config {
   catalogRetryMs: number;
   metadataRetries: number;
   downloadRetries: number;
+  /** Optional media-tracker base URL. Empty/absent means already-downloaded filtering is off. */
+  mediaTrackerUrl?: string;
+  /** Hard timeout for one media-tracker request. */
+  mediaTrackerTimeoutMs: number;
+  /** How long the tracked-songs feed is cached before it is refreshed. */
+  mediaTrackerCacheTtlMs: number;
   logLevel: LogLevel;
 }
+
+export const DEFAULT_MEDIA_TRACKER_TIMEOUT_MS = 1_500;
+export const DEFAULT_MEDIA_TRACKER_CACHE_TTL_MS = 60_000;
 
 type Env = Record<string, string | undefined>;
 
@@ -76,6 +85,28 @@ function readApiKeys(env: Env): string[] {
   }
 
   return [...new Set(keys)];
+}
+
+/**
+ * Reads the optional media-tracker base URL. An empty value disables already-downloaded
+ * filtering; anything else must be an absolute http(s) URL so the provider fails fast
+ * instead of silently never filtering.
+ */
+function readMediaTrackerUrl(env: Env): string | undefined {
+  const raw = readString(env, 'MEDIA_TRACKER_URL');
+  if (raw === undefined) return undefined;
+
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error(`Invalid MEDIA_TRACKER_URL: "${raw}" is not a URL`);
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new Error(`Invalid MEDIA_TRACKER_URL: "${raw}" must be an http(s) URL`);
+  }
+
+  return raw;
 }
 
 /**
@@ -124,6 +155,21 @@ export function loadConfig(env: Env = process.env): Config {
   const catalogRetryMs = readInt(env, 'CATALOG_RETRY_MS', 5 * 60_000, 10_000, 3_600_000);
   const metadataRetries = readInt(env, 'METADATA_RETRIES', 2, 0, 10);
   const downloadRetries = readInt(env, 'DOWNLOAD_RETRIES', 2, 0, 10);
+  const mediaTrackerUrl = readMediaTrackerUrl(env);
+  const mediaTrackerTimeoutMs = readInt(
+    env,
+    'MEDIA_TRACKER_TIMEOUT_MS',
+    DEFAULT_MEDIA_TRACKER_TIMEOUT_MS,
+    100,
+    60_000,
+  );
+  const mediaTrackerCacheTtlMs = readInt(
+    env,
+    'MEDIA_TRACKER_CACHE_TTL_MS',
+    DEFAULT_MEDIA_TRACKER_CACHE_TTL_MS,
+    1_000,
+    24 * 3_600_000,
+  );
 
   const logLevelRaw = readString(env, 'LOG_LEVEL') ?? 'info';
   if (!isLogLevel(logLevelRaw)) {
@@ -153,6 +199,9 @@ export function loadConfig(env: Env = process.env): Config {
     catalogRetryMs,
     metadataRetries,
     downloadRetries,
+    ...(mediaTrackerUrl === undefined ? {} : { mediaTrackerUrl }),
+    mediaTrackerTimeoutMs,
+    mediaTrackerCacheTtlMs,
     logLevel: logLevelRaw,
   };
 }
