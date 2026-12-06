@@ -1,17 +1,19 @@
 name: karaoke-eternal-stack
 
-# Karaoke Eternal plus both song providers, sharing one media folder.
+# Karaoke Eternal, both song providers and the media tracker, sharing one media folder.
 #
 #   Karaoke Eternal   http://localhost:${KARAOKE_PORT:-8080}
 #   YouTube provider  http://localhost:${YOUTUBE_PROVIDER_PORT:-3030}
 #   Archive provider  http://localhost:${ARCHIVE_PROVIDER_PORT:-3031}
+#   Media tracker     http://localhost:${MEDIA_TRACKER_PORT:-4300}
 #
-# Inside the stack, Karaoke Eternal reaches them at:
+# Inside the stack, Karaoke Eternal reaches the providers at:
 #   http://provider:3030
 #   http://provider-archive:3030
+# and the providers reach the tracker at http://media-tracker:4300.
 #
 # By default this file uses the published GHCR images. To build from the
-# providers in this monorepo instead:
+# providers and the tracker in this monorepo instead:
 #   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 
 services:
@@ -41,6 +43,9 @@ services:
       YTDLP_COOKIES_FILE: ${YTDLP_COOKIES_FILE:-}
       YTDLP_PO_TOKEN_PROVIDER_URL: ${YTDLP_PO_TOKEN_PROVIDER_URL:-}
       MAX_CONCURRENT_DOWNLOADS: ${MAX_CONCURRENT_DOWNLOADS:-2}
+      # Hide search results the tracker already has on disk. Override the URL in
+      # .env; if it is unreachable the providers keep working (unfiltered).
+      MEDIA_TRACKER_URL: ${MEDIA_TRACKER_URL:-http://media-tracker:4300}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:
       - "${KARAOKE_MEDIA_DIR:-./media}:/mnt/karaoke"
@@ -59,11 +64,54 @@ services:
       API_KEY: ${API_KEY:-}
       MAX_CONCURRENT_DOWNLOADS: ${MAX_CONCURRENT_DOWNLOADS:-2}
       CATALOG_TTL_MS: ${CATALOG_TTL_MS:-21600000}
+      # Hide search results the tracker already has on disk. Override the URL in
+      # .env; if it is unreachable the providers keep working (unfiltered).
+      MEDIA_TRACKER_URL: ${MEDIA_TRACKER_URL:-http://media-tracker:4300}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:
       - "${KARAOKE_MEDIA_DIR:-./media}:/mnt/karaoke"
     user: "${PUID:-1000}:${PGID:-1000}"
     restart: unless-stopped
+
+  # Fingerprint-based index of the library. Detects renamed files, repairs the
+  # Karaoke Eternal DB when writes are explicitly enabled, and feeds the
+  # providers' already-downloaded filter. Safe by default: dry-run, no DB writes.
+  media-tracker:
+    image: ghcr.io/xkrchnav/karaoke-eternal-media-tracker:${MEDIA_TRACKER_TAG:-latest}
+    container_name: karaoke-eternal-media-tracker
+    ports:
+      - "${MEDIA_TRACKER_PORT:-4300}:4300"
+    environment:
+      MEDIA_ROOT: /media
+      ETERNAL_DB_DIR: /eternal-db
+      ETERNAL_DB_FILE: ${ETERNAL_DB_FILE:-database.sqlite3}
+      TRACKER_DB_PATH: /data/media-tracker.sqlite
+      API_PORT: 4300
+      SCAN_INTERVAL_MS: ${SCAN_INTERVAL_MS:-300000}
+      FINGERPRINT_CHUNK_BYTES: ${FINGERPRINT_CHUNK_BYTES:-65536}
+      # Two independent write gates. Both must be true before the Eternal DB is touched.
+      DRY_RUN: ${DRY_RUN:-true}
+      ETERNAL_WRITE_ENABLED: ${ETERNAL_WRITE_ENABLED:-false}
+      SINGLE_FILE_EXTS: ${SINGLE_FILE_EXTS:-.mp4,.mkv,.webm,.avi,.mov,.m4v}
+      PAIRED_AUDIO_EXTS: ${PAIRED_AUDIO_EXTS:-.mp3,.ogg,.wav,.flac,.m4a}
+      PAIRED_SIDECAR_EXTS: ${PAIRED_SIDECAR_EXTS:-.cdg}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      # Scanning only reads the library; never mount it read-write.
+      - "${KARAOKE_MEDIA_DIR:-./media}:/media:ro"
+      # Karaoke Eternal's data folder (database.sqlite3 + -wal/-shm). Read-only unless
+      # DRY_RUN=false and ETERNAL_WRITE_ENABLED=true. Back it up before enabling writes.
+      - "${KARAOKE_DATA_DIR:-./data}:/eternal-db"
+      # Tracker's own SQLite database, safe to delete and rebuild by rescanning.
+      - media-tracker-data:/data
+    user: "${PUID:-1000}:${PGID:-1000}"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4300/health').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
 
   # Optional: helps the YouTube provider with YouTube's bot checks.
   # Start with:  docker compose --profile pot up -d
@@ -76,3 +124,7 @@ services:
     ports:
       - "${POT_PROVIDER_PORT:-4416}:4416"
     restart: unless-stopped
+
+volumes:
+  # Tracker index; holds no Eternal data, so losing it only costs a rescan.
+  media-tracker-data:
