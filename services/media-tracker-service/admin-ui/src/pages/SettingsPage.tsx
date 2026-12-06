@@ -71,7 +71,7 @@ export function SettingsPage() {
             id="account-heading"
             className="text-base font-semibold text-slate-900 dark:text-slate-100"
           >
-            Admin account
+            Access
           </h2>
           {settingsQuery.isPending ? (
             <LoadingState label="Loading settings…" />
@@ -84,6 +84,19 @@ export function SettingsPage() {
                   void settingsQuery.refetch();
                 }}
               />
+            </div>
+          ) : settings.anonymous ? (
+            <div className="mt-3 space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge tone="warning">Anonymous access</Badge>
+                <span className="text-sm text-slate-600 dark:text-slate-400">No login required</span>
+              </div>
+              <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200">
+                <code className="font-mono text-xs">UNSAFE_ANONYMOUS=true</code> is enabled. Anyone who
+                can reach this tracker can approve, skip or re-open files, and those actions are
+                recorded as <code className="font-mono text-xs">anonymous</code>. Disable it or restrict
+                access at the network layer.
+              </p>
             </div>
           ) : (
             <dl className="mt-3 grid gap-3 sm:grid-cols-2">

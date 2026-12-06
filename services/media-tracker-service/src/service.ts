@@ -214,7 +214,7 @@ export class TrackerService implements MediaTrackerService {
       scanning: this.scanning,
       mediaRoot: this.config.mediaRoot,
       trackerDbPath: this.config.trackerDbPath,
-      adminConfigured: this.config.adminPasswordHash !== null,
+      adminConfigured: this.config.adminPasswordHash !== null || this.config.unsafeAnonymous,
       autoApproveKnownArtists: this.config.autoApproveKnownArtists,
       lastScan: this.repository.getLastScanRun(),
       trackedUnits: this.repository.countUnits(),

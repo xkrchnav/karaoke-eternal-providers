@@ -27,7 +27,8 @@ async function main(): Promise<void> {
     trackerDbPath: config.trackerDbPath,
     scanIntervalMs: config.scanIntervalMs,
     apiPort: config.apiPort,
-    adminConfigured: config.adminPasswordHash !== null,
+    adminConfigured: config.adminPasswordHash !== null || config.unsafeAnonymous,
+    unsafeAnonymous: config.unsafeAnonymous,
     autoApproveKnownArtists: config.autoApproveKnownArtists,
   });
 
@@ -43,7 +44,12 @@ async function main(): Promise<void> {
     });
   }
 
-  if (config.adminPasswordHash === null) {
+  if (config.unsafeAnonymous) {
+    logger.warn(
+      'UNSAFE_ANONYMOUS is enabled: /admin has no login and anyone who can reach the tracker can ' +
+        'rename files. Use it only on a trusted network; credentials and session settings are ignored.',
+    );
+  } else if (config.adminPasswordHash === null) {
     logger.warn(
       'TRACKER_ADMIN_PASSWORD_HASH is not set; the admin UI is disabled (503) and no files are curated. ' +
         'Set TRACKER_ADMIN_PASSWORD_HASH and TRACKER_SESSION_SECRET to enable /admin; scanning and the provider feed keep working without them.',

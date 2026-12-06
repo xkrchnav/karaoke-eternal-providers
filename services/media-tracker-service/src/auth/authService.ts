@@ -5,6 +5,11 @@
  * The admin UI is optional: when `TRACKER_ADMIN_PASSWORD_HASH` is unset, the
  * scanner and the provider feed keep working and `/admin/*` answers 503 with an
  * explanation.
+ *
+ * `UNSAFE_ANONYMOUS=true` overrides all of that: every `/admin` request is
+ * treated as the synthetic `anonymous` admin, no login is required and the
+ * configured credentials are ignored. It is deliberately unsafe and intended
+ * only for trusted networks.
  */
 
 import { timingSafeEqual } from 'node:crypto';
@@ -15,6 +20,9 @@ import { verifyPassword } from './password.js';
 
 /** Re-issue the session cookie when the token is older than this (sliding expiry). */
 export const SESSION_REFRESH_AFTER_MS = 5 * 60 * 1_000;
+
+/** Synthetic admin username used when `UNSAFE_ANONYMOUS=true`. */
+export const ANONYMOUS_ADMIN_USERNAME = 'anonymous';
 
 function constantTimeEquals(left: string, right: string): boolean {
   const leftBuffer = Buffer.from(left, 'utf8');
@@ -57,9 +65,26 @@ export class AuthService {
     this.#config = config;
   }
 
-  /** True when a password hash and session secret are configured. */
+  /** True when the admin UI is available: anonymous mode, or a hash and session secret. */
   get configured(): boolean {
-    return this.#config.adminPasswordHash !== null && this.#config.sessionSecret !== null;
+    return this.anonymous || (this.#config.adminPasswordHash !== null && this.#config.sessionSecret !== null);
+  }
+
+  /** True when `UNSAFE_ANONYMOUS=true`: no login, every request is the anonymous admin. */
+  get anonymous(): boolean {
+    return this.#config.unsafeAnonymous;
+  }
+
+  /**
+   * Synthetic session used in anonymous mode. No token is signed and no cookie
+   * is set; every admin request gets this session for the audit trail.
+   */
+  anonymousSession(now: number = Date.now()): AdminSession {
+    return {
+      username: ANONYMOUS_ADMIN_USERNAME,
+      issuedAt: Math.floor(now / 1000),
+      expiresAt: Math.floor((now + this.#config.sessionTtlMs) / 1000),
+    };
   }
 
   get username(): string {

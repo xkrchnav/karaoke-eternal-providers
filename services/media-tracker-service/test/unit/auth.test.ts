@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { AuthService, readCookie } from '../../src/auth/authService.js';
+import { ANONYMOUS_ADMIN_USERNAME, AuthService, readCookie } from '../../src/auth/authService.js';
 import { signSessionToken, verifySessionToken } from '../../src/auth/jwt.js';
 import { hashPassword, verifyPassword } from '../../src/auth/password.js';
 import { loadConfig } from '../../src/config.js';
@@ -95,5 +95,20 @@ test('AuthService login, session verification and sliding refresh', async () => 
 test('AuthService is disabled without a configured hash', () => {
   const auth = new AuthService(loadConfig({ LOG_LEVEL: 'silent' }));
   assert.equal(auth.configured, false);
+  assert.equal(auth.anonymous, false);
   assert.equal(auth.verifySession('anything'), null);
+});
+
+test('UNSAFE_ANONYMOUS enables the admin UI without credentials', () => {
+  const auth = new AuthService(loadConfig({ LOG_LEVEL: 'silent', UNSAFE_ANONYMOUS: 'true' }));
+
+  assert.equal(auth.anonymous, true);
+  assert.equal(auth.configured, true);
+  assert.equal(auth.verifySession('anything'), null);
+
+  const now = 1_700_000_000_000;
+  const session = auth.anonymousSession(now);
+  assert.equal(session.username, ANONYMOUS_ADMIN_USERNAME);
+  assert.equal(session.issuedAt, Math.floor(now / 1000));
+  assert.equal(session.expiresAt, Math.floor((now + auth.sessionTtlMs) / 1000));
 });

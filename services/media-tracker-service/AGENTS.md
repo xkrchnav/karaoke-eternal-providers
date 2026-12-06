@@ -65,7 +65,7 @@ removes.
 | Symptom | Cause / fix |
 | --- | --- |
 | `node:sqlite` missing | Node.js is older than 26. The service requires Node 26 LTS+ (engine field); Docker uses `node:26-bookworm-slim`. |
-| `/admin` returns 503 | `TRACKER_ADMIN_PASSWORD_HASH`/`TRACKER_SESSION_SECRET` are unset. The scanner and provider feed still work by design. |
+| `/admin` returns 503 | `TRACKER_ADMIN_PASSWORD_HASH`/`TRACKER_SESSION_SECRET` are unset. The scanner and provider feed still work by design. Set `UNSAFE_ANONYMOUS=true` only for a deliberately login-free trusted deployment. |
 | Login always fails | The stored hash must be argon2id (`$argon2id$...`). Regenerate with `npm run tracker:hash-password`. |
 | `SQLITE_BUSY` | Another tracker process uses the same `TRACKER_DB_PATH`. Check for a stale container; WAL allows one writer. |
 | Approval says the file changed | The file was modified after the scan. Trigger a rescan, then approve. |

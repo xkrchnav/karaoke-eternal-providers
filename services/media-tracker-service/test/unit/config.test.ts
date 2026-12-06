@@ -23,6 +23,7 @@ test('loadConfig applies safe defaults', () => {
   assert.equal(config.trackerDbPath, path.resolve(DEFAULT_TRACKER_DB_PATH));
   assert.equal(config.apiPort, 4300);
   assert.equal(config.adminUsername, DEFAULT_ADMIN_USERNAME);
+  assert.equal(config.unsafeAnonymous, false);
   assert.equal(config.adminPasswordHash, null);
   assert.equal(config.sessionSecret, null);
   assert.equal(config.sessionTtlMs, DEFAULT_SESSION_TTL_MS);
@@ -140,6 +141,19 @@ test('a Compose-escaped admin hash (doubled dollars) is accepted', () => {
   assert.equal(
     config.adminPasswordHash,
     '$argon2id$v=19$m=65536,t=3,p=4$c2FsdA$aGFzaA',
+  );
+});
+
+test('UNSAFE_ANONYMOUS is parsed and needs no credentials', () => {
+  const config = loadConfig({ ...EMPTY_ENV, UNSAFE_ANONYMOUS: 'true' });
+  assert.equal(config.unsafeAnonymous, true);
+  assert.equal(config.adminPasswordHash, null);
+  assert.equal(config.sessionSecret, null);
+
+  assert.equal(loadConfig({ ...EMPTY_ENV, UNSAFE_ANONYMOUS: 'false' }).unsafeAnonymous, false);
+  assert.throws(
+    () => loadConfig({ ...EMPTY_ENV, UNSAFE_ANONYMOUS: 'maybe' }),
+    /Invalid UNSAFE_ANONYMOUS/,
   );
 });
 

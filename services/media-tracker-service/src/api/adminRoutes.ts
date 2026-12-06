@@ -9,6 +9,9 @@
  *   `X-Requested-With: XMLHttpRequest` in addition to SameSite=Strict.
  * - When no password hash is configured every `/admin/*` route answers 503;
  *   the scanner and the provider feed are unaffected.
+ * - With `UNSAFE_ANONYMOUS=true` every route acts as the synthetic `anonymous`
+ *   admin: no login or session cookie is required and configured credentials are
+ *   ignored. Mutations still require the CSRF header.
  */
 
 import { Router } from 'express';
@@ -120,6 +123,15 @@ function readSession(res: Response): AdminSession {
   return session;
 }
 
+/** Wire shape of the current session for the SPA. */
+function adminMe(session: AdminSession, anonymous: boolean): AdminMe {
+  return {
+    username: session.username,
+    expiresAt: new Date(session.expiresAt * 1000).toISOString(),
+    anonymous,
+  };
+}
+
 /**
  * Builds the admin API router. The caller mounts it at `/admin/api` and decides
  * how to answer `/admin/*` when the UI is disabled.
@@ -134,7 +146,8 @@ export function createAdminRoutes(options: AdminRoutesOptions): ExpressRouter {
       response.status(503).json({
         error:
           'the admin UI is disabled: set TRACKER_ADMIN_PASSWORD_HASH and TRACKER_SESSION_SECRET, ' +
-          'then restart the tracker. The scanner and provider feed keep working without it.',
+          'or set UNSAFE_ANONYMOUS=true to run it without a login (unsafe), then restart the tracker. ' +
+          'The scanner and provider feed keep working without it.',
       });
       return;
     }
@@ -166,6 +179,14 @@ export function createAdminRoutes(options: AdminRoutesOptions): ExpressRouter {
 
   /** Requires a valid session and slides the cookie forward on activity. */
   const requireSession: RequestHandler = (request, response, next) => {
+    if (auth.anonymous) {
+      // UNSAFE_ANONYMOUS: every request is the anonymous admin; no cookie is
+      // read, issued or refreshed.
+      response.locals['adminSession'] = auth.anonymousSession();
+      next();
+      return;
+    }
+
     const token = readCookie(request.headers.cookie, auth.cookieName);
     const session = auth.verifySession(token);
     if (session === null) {
@@ -187,6 +208,13 @@ export function createAdminRoutes(options: AdminRoutesOptions): ExpressRouter {
   // --- Auth ----------------------------------------------------------------
 
   router.post('/login', async (request, response) => {
+    if (auth.anonymous) {
+      // No credentials are checked in anonymous mode; answering 200 keeps a
+      // stale SPA build from getting stuck on the login screen.
+      response.status(200).json({ user: adminMe(auth.anonymousSession(), true) });
+      return;
+    }
+
     const username = readBodyString(request.body, 'username', MAX_USERNAME_LENGTH);
     const password = readRawBodyString(request.body, 'password', MAX_PASSWORD_LENGTH);
 
@@ -196,11 +224,7 @@ export function createAdminRoutes(options: AdminRoutesOptions): ExpressRouter {
     }
 
     setSessionCookie(response, result.token);
-    const me: AdminMe = {
-      username: result.session.username,
-      expiresAt: new Date(result.session.expiresAt * 1000).toISOString(),
-    };
-    response.status(200).json({ user: me });
+    response.status(200).json({ user: adminMe(result.session, false) });
   });
 
   router.post('/logout', (_request, response) => {
@@ -210,11 +234,7 @@ export function createAdminRoutes(options: AdminRoutesOptions): ExpressRouter {
 
   router.get('/me', requireSession, (_request, response) => {
     const session = readSession(response);
-    const me: AdminMe = {
-      username: session.username,
-      expiresAt: new Date(session.expiresAt * 1000).toISOString(),
-    };
-    response.status(200).json(me);
+    response.status(200).json(adminMe(session, auth.anonymous));
   });
 
   // Everything below requires a session.
@@ -301,6 +321,7 @@ export function createAdminRoutes(options: AdminRoutesOptions): ExpressRouter {
   router.get('/settings', (_request, response) => {
     response.status(200).json({
       adminUsername: auth.username,
+      anonymous: auth.anonymous,
       autoApproveKnownArtists: config.autoApproveKnownArtists,
       autoApproveBlocklist: config.autoApproveBlocklist,
       filenameForbiddenChars: config.filenameForbiddenChars,

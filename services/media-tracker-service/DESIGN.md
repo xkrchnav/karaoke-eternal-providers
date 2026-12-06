@@ -246,6 +246,9 @@ the song in search. Because `missing` units are excluded, deleting a file makes 
 
 - Admin auth: one account, argon2id hash (`m=64 MiB`, `t=3`, `p=4`), HS256 session JWTs in an HttpOnly,
   SameSite=Strict cookie, 8 h sliding expiry, `Secure` opt-in for TLS terminators.
+- `UNSAFE_ANONYMOUS=true` deliberately bypasses that: every admin request is the synthetic `anonymous`
+  admin (no cookie, credentials ignored), and CSRF still applies. It exists for trusted single-user
+  networks; the name documents the risk.
 - CSRF: SameSite=Strict **and** `X-Requested-With: XMLHttpRequest` on every mutating admin request.
 - No CORS: the SPA and API are same-origin in production; Vite proxies in development.
 - The provider feed is unauthenticated by design (internal Docker network, filenames only). Do not

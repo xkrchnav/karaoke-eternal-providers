@@ -95,8 +95,9 @@ export function createApiServer(options: ApiServerOptions): ApiServer {
   });
 
   // --- Admin: disabled state ----------------------------------------------
-  // Every /admin route answers 503 when no admin account is configured. The
-  // scanner and the provider feed do not depend on the admin UI.
+  // Every /admin route answers 503 when no admin account is configured and
+  // UNSAFE_ANONYMOUS is off. The scanner and the provider feed do not depend on
+  // the admin UI.
   app.use('/admin', (request: Request, response: Response, next) => {
     if (options.auth.configured) {
       next();
@@ -104,7 +105,7 @@ export function createApiServer(options: ApiServerOptions): ApiServer {
     }
     const message =
       'the admin UI is disabled: set TRACKER_ADMIN_PASSWORD_HASH and TRACKER_SESSION_SECRET, ' +
-      'then restart the tracker';
+      'or set UNSAFE_ANONYMOUS=true to run it without a login (unsafe), then restart the tracker';
     if (request.path.startsWith('/api')) {
       response.status(503).json({ error: message });
       return;
