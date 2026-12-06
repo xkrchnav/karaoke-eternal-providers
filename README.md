@@ -89,7 +89,8 @@ This pulls the latest Karaoke Eternal, the published provider images and the med
 | Archive.org | `http://provider-archive:3030` |
 
 The media tracker is at <http://localhost:4300/admin/>. It is disabled until you set
-`TRACKER_ADMIN_PASSWORD_HASH` and `TRACKER_SESSION_SECRET` in `stack/.env`; see
+`TRACKER_ADMIN_PASSWORD_HASH` and `TRACKER_SESSION_SECRET` in `stack/.env` (or set the deliberately
+unsafe `UNSAFE_ANONYMOUS=true` for a login-free UI on a trusted network); see
 [Media tracker](./stack/README.md#media-tracker-optional). Newly downloaded songs appear in its queue,
 where you can approve the `{artist} - {title}` filename. Both providers automatically hide songs that
 are already in the library.

@@ -83,8 +83,8 @@ The tracker has no network tests: `npm test` uses temp media folders and temp SQ
   curated rename, and excludes `missing` units so deleted files become downloadable again.
 - Approvals verify on-disk size, collisions, other units' paths and an advisory lock before renaming;
   pair renames are sidecar-first with rollback and case-only renames use a temporary `.tracker-tmp` name.
-- Without `TRACKER_ADMIN_PASSWORD_HASH` + `TRACKER_SESSION_SECRET`, `/admin` answers 503; scanning and
-  the provider feed keep working.
+- Without `TRACKER_ADMIN_PASSWORD_HASH` + `TRACKER_SESSION_SECRET`, `/admin` answers 503 (unless the
+  deliberately unsafe `UNSAFE_ANONYMOUS=true` is set); scanning and the provider feed keep working.
 
 ## Release process
 
@@ -105,7 +105,7 @@ The tracker has no network tests: `npm test` uses temp media folders and temp SQ
 | Stack pulls old code | `stack/docker-compose.yml` uses published images. Use `docker-compose.build.yml` for local source builds. |
 | GHCR pull is denied | The package is private. Make it public in the package settings. |
 | Provider tests accidentally hit the network | `npm test` must stay offline; real upstream tests are `npm run test:e2e` only. |
-| `/admin` returns 503 | `TRACKER_ADMIN_PASSWORD_HASH` / `TRACKER_SESSION_SECRET` are unset or the hash is invalid. |
+| `/admin` returns 503 | `TRACKER_ADMIN_PASSWORD_HASH` / `TRACKER_SESSION_SECRET` are unset or the hash is invalid. `UNSAFE_ANONYMOUS=true` skips the login entirely and is unsafe on an untrusted network. |
 | Admin login fails in the stack | The argon2 hash contains `$`; in a Compose `.env` every `$` must be doubled (`$$argon2id$$...`). |
 | Tracker cannot write a curated rename | `PUID`/`PGID` must own the media folder; the tracker mounts `/media` read-write. |
 | Tracker needs the Karaoke Eternal DB | It does not. If something asks for `KARAOKE_DATA_DIR` or `ETERNAL_DB_FILE`, it is a regression from the old design. |

@@ -181,6 +181,12 @@ export interface Config extends ScannerConfig {
   apiHost: string;
   /** Admin login name. */
   adminUsername: string;
+  /**
+   * When true, `/admin` is open without a login and acts as the `anonymous`
+   * admin. Explicitly unsafe: anyone who can reach the tracker can rename
+   * files. Meant for trusted networks only.
+   */
+  unsafeAnonymous: boolean;
   /** argon2id PHC string, or `null` when the admin UI is disabled. */
   adminPasswordHash: string | null;
   /** HMAC secret for session JWTs. Required when `adminPasswordHash` is set. */
@@ -642,4 +648,6 @@ export interface AdminSession {
 export interface AdminMe {
   username: string;
   expiresAt: string;
+  /** True when the session is the synthetic `anonymous` admin (`UNSAFE_ANONYMOUS`). */
+  anonymous: boolean;
 }

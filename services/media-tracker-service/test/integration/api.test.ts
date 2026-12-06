@@ -35,7 +35,7 @@ interface Harness {
   close(): Promise<void>;
 }
 
-async function setup(options: { admin?: boolean } = {}): Promise<Harness> {
+async function setup(options: { admin?: boolean; anonymous?: boolean } = {}): Promise<Harness> {
   const root = await makeTempDir();
   const mediaRoot = path.join(root, 'media');
   const adminDist = path.join(root, 'admin-dist');
@@ -56,6 +56,7 @@ async function setup(options: { admin?: boolean } = {}): Promise<Harness> {
           TRACKER_SESSION_SECRET: SESSION_SECRET,
         }
       : {}),
+    ...(options.anonymous === true ? { UNSAFE_ANONYMOUS: 'true' } : {}),
   });
 
   const logger = createLogger('silent');
@@ -325,6 +326,95 @@ test('the admin UI answers 503 when no password hash is configured', async (t) =
   const health = await fetch(`${h.baseUrl}/health`);
   assert.equal(health.status, 200);
   assert.equal((await json<Record<string, unknown>>(health))['adminConfigured'], false);
+});
+
+test('UNSAFE_ANONYMOUS skips the login and audits actions as anonymous', async (t) => {
+  const h = await setup({ admin: false, anonymous: true });
+  t.after(() => h.close());
+
+  const health = await fetch(`${h.baseUrl}/health`);
+  assert.equal(health.status, 200);
+  assert.equal((await json<Record<string, unknown>>(health))['adminConfigured'], true);
+
+  const page = await fetch(`${h.baseUrl}/admin/queue`);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /id="root"/);
+
+  const me = await fetch(`${h.baseUrl}/admin/api/me`);
+  assert.equal(me.status, 200);
+  assert.deepEqual(me.headers.getSetCookie(), [], 'anonymous mode must not issue a session cookie');
+  const user = await json<{ username: string; anonymous: boolean }>(me);
+  assert.equal(user.username, 'anonymous');
+  assert.equal(user.anonymous, true);
+
+  const queue = await fetch(`${h.baseUrl}/admin/api/queue`);
+  assert.equal(queue.status, 200);
+
+  const settings = await fetch(`${h.baseUrl}/admin/api/settings`);
+  assert.equal(settings.status, 200);
+  assert.equal((await json<Record<string, unknown>>(settings))['anonymous'], true);
+
+  // Mutations work without a cookie, still require the CSRF header and are
+  // recorded as the anonymous reviewer.
+  const mediaRoot = path.join(h.root, 'media');
+  await writeMediaFile(mediaRoot, 'Anonymous Song.mp4', 'video-bytes');
+  await h.service.runScan();
+  const item = h.curation.listQueue({}).items[0];
+  assert.ok(item !== undefined);
+
+  const approveWithoutCsrf = await fetch(`${h.baseUrl}/admin/api/approve/${item.queueId}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ artist: 'Artist', title: 'Song' }),
+  });
+  assert.equal(approveWithoutCsrf.status, 403);
+
+  const approve = await fetch(`${h.baseUrl}/admin/api/approve/${item.queueId}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-requested-with': 'XMLHttpRequest' },
+    body: JSON.stringify({ artist: 'Artist', title: 'Song' }),
+  });
+  assert.equal(approve.status, 200);
+  const result = await json<{ item: { status: string; reviewedBy: string | null } }>(approve);
+  assert.equal(result.item.status, 'approved');
+  assert.equal(result.item.reviewedBy, 'anonymous');
+  assert.deepEqual(await fs.readdir(mediaRoot), ['Artist - Song.mp4']);
+
+  // Login is a no-op that returns the anonymous user (no cookie, credentials
+  // are not checked).
+  const loginResponse = await fetch(`${h.baseUrl}/admin/api/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-requested-with': 'XMLHttpRequest' },
+    body: JSON.stringify({ username: 'anyone', password: 'anything' }),
+  });
+  assert.equal(loginResponse.status, 200);
+  assert.deepEqual(loginResponse.headers.getSetCookie(), []);
+  const login = await json<{ user: { username: string; anonymous: boolean } }>(loginResponse);
+  assert.equal(login.user.username, 'anonymous');
+  assert.equal(login.user.anonymous, true);
+});
+
+test('UNSAFE_ANONYMOUS overrides configured credentials', async (t) => {
+  const h = await setup({ admin: true, anonymous: true });
+  t.after(() => h.close());
+
+  const me = await fetch(`${h.baseUrl}/admin/api/me`);
+  assert.equal(me.status, 200);
+  const user = await json<{ username: string; anonymous: boolean }>(me);
+  assert.equal(user.username, 'anonymous');
+  assert.equal(user.anonymous, true);
+
+  // Even a wrong password yields the anonymous session instead of a 401.
+  const login = await fetch(`${h.baseUrl}/admin/api/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-requested-with': 'XMLHttpRequest' },
+    body: JSON.stringify({ username: 'admin', password: 'wrong password' }),
+  });
+  assert.equal(login.status, 200);
+  assert.equal((await json<{ user: { anonymous: boolean } }>(login)).user.anonymous, true);
+
+  const queue = await fetch(`${h.baseUrl}/admin/api/queue`);
+  assert.equal(queue.status, 200);
 });
 
 test('logout clears the session cookie', async (t) => {

@@ -204,6 +204,7 @@ export function loadConfig(env: Env = process.env): Config {
     apiPort: readInt(env, 'API_PORT', DEFAULT_API_PORT, 1, 65_535),
     apiHost: readString(env, 'API_HOST') ?? DEFAULT_API_HOST,
     adminUsername: readString(env, 'TRACKER_ADMIN_USERNAME') ?? DEFAULT_ADMIN_USERNAME,
+    unsafeAnonymous: readBoolean(env, 'UNSAFE_ANONYMOUS', false),
     adminPasswordHash,
     sessionSecret,
     sessionTtlMs: readInt(env, 'TRACKER_SESSION_TTL_MS', DEFAULT_SESSION_TTL_MS, 60_000, 7 * 24 * 3_600_000),

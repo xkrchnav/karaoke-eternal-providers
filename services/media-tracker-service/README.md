@@ -254,7 +254,8 @@ for that artist).
 The admin UI is a Vite + React 18 + TypeScript SPA at `/admin/`, styled with Tailwind CSS:
 
 - **Dark by default** (karaoke venue lighting), light mode toggle persisted in `localStorage`;
-- **bottom tab bar** on phones: Queue · Approved · Issues · Settings · Logout;
+- **bottom tab bar** on phones: Queue · Approved · Issues · Settings · Logout (no Logout when
+  `UNSAFE_ANONYMOUS=true`);
 - **card layout** with 44 px minimum tap targets and a sticky action bar for Approve/Skip;
 - **polling every 10 s** on Queue and Issues while the tab is visible, paused when hidden;
 - **offline-tolerant**: the last successful response stays visible with a “reconnecting…” banner if
@@ -264,7 +265,8 @@ The admin UI is a Vite + React 18 + TypeScript SPA at `/admin/`, styled with Tai
 - **settings tab** for auto-approval state, blocklist and known artists.
 
 The SPA uses cookie sessions (`HttpOnly`, `SameSite=Strict`) and sends
-`X-Requested-With: XMLHttpRequest` on every mutating request as a second CSRF defense.
+`X-Requested-With: XMLHttpRequest` on every mutating request as a second CSRF defense. With
+`UNSAFE_ANONYMOUS=true` no session cookie is issued and the login screen is bypassed.
 
 ---
 
@@ -295,6 +297,7 @@ All values are environment variables. Defaults are shown; invalid values make th
 | `TRACKER_SESSION_TTL_MS` | `28800000` (8 h) | Sliding session lifetime; refreshed on activity. |
 | `TRACKER_SESSION_COOKIE_NAME` | `tracker_session` | Cookie name. |
 | `TRACKER_SECURE_COOKIES` | `false` | Set `true` when TLS is terminated in front of the tracker. |
+| `UNSAFE_ANONYMOUS` | `false` | **Unsafe.** Skip the login: every `/admin` request acts as the synthetic `anonymous` admin. Credentials and session settings are ignored. Trusted networks only. |
 
 Generate the password hash with the bundled CLI:
 
@@ -306,6 +309,18 @@ npm run tracker:hash-password -- --password 'your admin password'
 The hash is a PHC string containing `$` characters. In a Docker Compose `.env` file, double every `$`
 (`$$argon2id$$v=19$$...`) so Compose does not treat it as interpolation. Single quotes around the
 doubled value also work; an unescaped single `$` is consumed by Compose and cannot be recovered.
+
+#### Anonymous mode (unsafe)
+
+`UNSAFE_ANONYMOUS=true` disables the login for `/admin` entirely. Every request is treated as the
+synthetic `anonymous` admin: no credentials are checked, no session cookie is issued, and
+`TRACKER_ADMIN_PASSWORD_HASH` / `TRACKER_SESSION_SECRET` are ignored even when configured. Curated
+renames are still recorded in the audit trail with `performed_by = anonymous`, and mutating requests
+still require the `X-Requested-With: XMLHttpRequest` header.
+
+This is named `UNSAFE_` for a reason: anyone who can reach the tracker can approve, skip and re-open
+files (and therefore rename media). Use it only on a trusted network, or behind a reverse proxy that
+authenticates requests.
 
 ### Curation
 
@@ -326,7 +341,7 @@ Public (internal network; no auth):
 
 | Method | Path | Description |
 | --- | --- | --- |
-| `GET` | `/health` | Status: scan state, tracked units, pending curation, admin configured. |
+| `GET` | `/health` | Status: scan state, tracked units, pending curation, admin UI available. |
 | `GET` | `/api/tracked/original-names` | Provider dedupe feed (see above). |
 | `GET` | `/api/tracked/lookup?artist=&title=&filename=&fingerprint=` | Look up one unit. |
 | `GET` | `/api/tracked/by-fingerprint?fingerprint=` | Fingerprint lookup. |
@@ -335,6 +350,9 @@ Public (internal network; no auth):
 | `GET` | `/api/reports/conflicts` / `/api/reports/incomplete` | Units and scanner issues needing a human. |
 
 Admin (`/admin/api`, session cookie + `X-Requested-With: XMLHttpRequest` on mutations):
+
+With `UNSAFE_ANONYMOUS=true` the session cookie is not used: `/me` and every other admin route work
+without one, and `/login` returns the synthetic `anonymous` user.
 
 | Method | Path | Description |
 | --- | --- | --- |
@@ -385,7 +403,7 @@ and the SPA, then a slim runtime containing only production dependencies and the
 - argon2id hashing, JWT signing/verification, session refresh;
 - curation: single/pair approvals, collisions, missing files, locks, skip/unskip/reopen, auto-approval,
   blocklist, failed-approval fallback, known artists;
-- the HTTP API: auth, CSRF, queue/approve, SPA fallback, disabled-admin 503;
+- the HTTP API: auth, CSRF, queue/approve, SPA fallback, disabled-admin 503, anonymous mode;
 - an in-place upgrade of a legacy PR #6 database (units/files/audit preserved, `unlinked` mapped to
   `active`, Eternal-only columns removed);
 - end-to-end service scans: queue creation, original-name preservation after approval, missing-unit
@@ -408,6 +426,8 @@ No test touches the network or a real Karaoke Eternal database.
   inspect the directory and rename the remaining half manually; the next scan reports the pair as
   incomplete/conflict instead of guessing.
 - Rotating `TRACKER_SESSION_SECRET` logs every admin out. Rotating the password hash requires a restart.
+- `UNSAFE_ANONYMOUS=true` removes the login for `/admin`; restrict the tracker port to a trusted
+  network or put an authenticating reverse proxy in front of it.
 
 ---
 
@@ -415,7 +435,8 @@ No test touches the network or a real Karaoke Eternal database.
 
 | Symptom | Fix |
 | --- | --- |
-| `/admin` returns 503 | Set `TRACKER_ADMIN_PASSWORD_HASH` **and** `TRACKER_SESSION_SECRET` (≥ 32 chars), then restart. |
+| `/admin` returns 503 | Set `TRACKER_ADMIN_PASSWORD_HASH` **and** `TRACKER_SESSION_SECRET` (≥ 32 chars), or set `UNSAFE_ANONYMOUS=true` for a login-free UI, then restart. |
+| `/admin` has no login screen | `UNSAFE_ANONYMOUS=true` is set. Unset it to require credentials, or keep the tracker on a trusted network. |
 | `Fatal: table rename_events has no column named performed_by` | The container is still the old PR #6 build. Rebuild/pull the new tracker image; the legacy database is migrated automatically on the next start (or delete the tracker volume to start clean). |
 | Login always fails | The hash must be argon2id and passed unmangled. In Compose `.env`, double the `$` characters. |
 | Queue is empty on first start | The first scan runs in the background. Check `/health` (`lastScan`), `docker logs`, and `LOG_LEVEL=debug`. |

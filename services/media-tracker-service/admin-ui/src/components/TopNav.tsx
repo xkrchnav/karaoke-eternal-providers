@@ -6,7 +6,8 @@ export function TopNav({
   onLogout,
   loggingOut,
 }: {
-  onLogout: () => void;
+  /** Omitted in UNSAFE_ANONYMOUS mode, where there is no session to end. */
+  onLogout?: () => void;
   loggingOut: boolean;
 }) {
   return (
@@ -26,14 +27,16 @@ export function TopNav({
           {item.label}
         </NavLink>
       ))}
-      <button
-        type="button"
-        onClick={onLogout}
-        disabled={loggingOut}
-        className="inline-flex min-h-11 items-center rounded-lg px-3 text-sm font-medium text-rose-600 transition-colors hover:bg-rose-50 hover:text-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 disabled:cursor-not-allowed disabled:opacity-60 dark:text-rose-400 dark:hover:bg-rose-950/50 dark:hover:text-rose-300"
-      >
-        {loggingOut ? 'Signing out…' : 'Logout'}
-      </button>
+      {onLogout !== undefined && (
+        <button
+          type="button"
+          onClick={onLogout}
+          disabled={loggingOut}
+          className="inline-flex min-h-11 items-center rounded-lg px-3 text-sm font-medium text-rose-600 transition-colors hover:bg-rose-50 hover:text-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 disabled:cursor-not-allowed disabled:opacity-60 dark:text-rose-400 dark:hover:bg-rose-950/50 dark:hover:text-rose-300"
+        >
+          {loggingOut ? 'Signing out…' : 'Logout'}
+        </button>
+      )}
     </nav>
   );
 }

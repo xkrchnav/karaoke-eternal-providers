@@ -13,6 +13,8 @@ export function Layout() {
   const { user, logout, isLoggingOut } = useAuth();
   const location = useLocation();
   const [logoutError, setLogoutError] = useState<string | null>(null);
+  // UNSAFE_ANONYMOUS mode: there is no session to end, so no Logout affordance.
+  const anonymous = user?.anonymous === true;
 
   useEffect(() => {
     setLogoutError(null);
@@ -49,13 +51,15 @@ export function Layout() {
           </Link>
 
           <div className="ml-auto flex items-center gap-1">
-            <TopNav onLogout={handleLogout} loggingOut={isLoggingOut} />
+            <TopNav onLogout={anonymous ? undefined : handleLogout} loggingOut={isLoggingOut} />
             <span
               className="ml-1 hidden max-w-36 truncate text-xs text-slate-500 dark:text-slate-400 lg:block"
               title={
                 user === null
                   ? undefined
-                  : `Signed in as ${user.username} · session expires ${formatDateTime(user.expiresAt)}`
+                  : anonymous
+                    ? 'UNSAFE_ANONYMOUS is enabled: no login required'
+                    : `Signed in as ${user.username} · session expires ${formatDateTime(user.expiresAt)}`
               }
             >
               {user?.username}
@@ -66,7 +70,7 @@ export function Layout() {
 
         <ConnectionBanner />
 
-        {logoutError !== null && (
+        {logoutError !== null && !anonymous && (
           <div
             role="alert"
             className="border-t border-rose-200 bg-rose-50 px-4 py-1.5 text-center text-xs font-medium text-rose-800 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-200"
@@ -87,7 +91,7 @@ export function Layout() {
         <Outlet />
       </main>
 
-      <BottomTabs onLogout={handleLogout} loggingOut={isLoggingOut} />
+      <BottomTabs onLogout={anonymous ? undefined : handleLogout} loggingOut={isLoggingOut} />
     </div>
   );
 }

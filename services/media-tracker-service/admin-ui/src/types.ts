@@ -116,6 +116,8 @@ export interface KnownArtistsResponse {
 export interface AdminUser {
   username: string;
   expiresAt: string;
+  /** True when the tracker runs with UNSAFE_ANONYMOUS=true (no login). */
+  anonymous: boolean;
 }
 
 export interface LoginResponse {
@@ -124,6 +126,8 @@ export interface LoginResponse {
 
 export interface Settings {
   adminUsername: string;
+  /** True when the tracker runs with UNSAFE_ANONYMOUS=true (no login). */
+  anonymous: boolean;
   autoApproveKnownArtists: boolean;
   autoApproveBlocklist: string[];
   filenameForbiddenChars: string;

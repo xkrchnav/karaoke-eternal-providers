@@ -122,6 +122,7 @@ Everything is optional; [`.env.example`](./.env.example) documents every value.
 | `TRACKER_ADMIN_PASSWORD_HASH` | *(unset)* | argon2id hash (double the `$` characters in `.env`). Unset ⇒ admin UI disabled; scanning and the provider filter still work. |
 | `TRACKER_SESSION_SECRET` | *(unset)* | Session signing secret, ≥ 32 characters; required with the hash. |
 | `TRACKER_SECURE_COOKIES` | `false` | Set `true` when TLS terminates in front of the tracker. |
+| `UNSAFE_ANONYMOUS` | `false` | **Unsafe.** Skip the admin login: every `/admin` request acts as `anonymous`, credentials are ignored. Trusted networks only. |
 | `AUTO_APPROVE_KNOWN_ARTISTS` | `true` | Auto-approve new files whose parsed artist was approved before. |
 | `AUTO_APPROVE_BLOCKLIST` | `unknown,various,various artists` | Artists that never auto-approve. |
 | `FILENAME_MAX_LENGTH` | `180` | Maximum UTF-8 bytes of the curated base name. |
@@ -158,8 +159,8 @@ before a bulk curation session, since renames are real filesystem changes.
 
 ### 1. Enable the admin UI
 
-The UI is disabled until a password hash and session secret are configured. Generate the hash from the
-project checkout:
+The UI is disabled until a password hash and session secret are configured (or `UNSAFE_ANONYMOUS=true`
+is set for a deliberately login-free tracker). Generate the hash from the project checkout:
 
 ```bash
 cd ../services/media-tracker-service
@@ -195,6 +196,10 @@ curl http://localhost:4300/health
 
 Open <http://localhost:4300/admin/> and log in. Without the hash the scanner and provider filter still
 run; `/admin` answers `503` with an explanation.
+
+If you deliberately want no login (a trusted, single-user LAN), set `UNSAFE_ANONYMOUS=true` in
+`stack/.env` instead. Every admin request then acts as `anonymous`, the credentials above are ignored,
+and anyone who can reach port 4300 can rename files. Do not expose that port publicly.
 
 ### 2. Curate new media
 
