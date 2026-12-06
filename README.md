@@ -2,18 +2,22 @@
 
 [![CI](https://github.com/xkrchnav/karaoke-eternal-providers/actions/workflows/ci.yml/badge.svg)](https://github.com/xkrchnav/karaoke-eternal-providers/actions/workflows/ci.yml)
 
-A monorepo for two [Karaoke Eternal](https://www.karaoke-eternal.com/) **song providers** and a
-ready-to-run Docker Compose stack:
+A monorepo for two [Karaoke Eternal](https://www.karaoke-eternal.com/) **song providers**, a
+content-fingerprint **media tracker** with an admin curation UI, and a ready-to-run Docker Compose
+stack:
 
 | Path | What it is | Published image |
 | --- | --- | --- |
 | [`providers/youtube/`](./providers/youtube/) | YouTube provider — yt-dlp + ffmpeg, downloads an MP4 | `ghcr.io/xkrchnav/karaoke-eternal-youtube-provider` |
 | [`providers/archive/`](./providers/archive/) | archive.org provider — downloads MP3+G (`.mp3` + `.cdg`) | `ghcr.io/xkrchnav/karaoke-eternal-archive-provider` |
-| [`stack/`](./stack/) | Karaoke Eternal + both providers in one Compose project | — |
+| [`services/media-tracker-service/`](./services/media-tracker-service/) | Media tracker — fingerprint index, admin curation UI, provider dedupe feed | `ghcr.io/xkrchnav/karaoke-eternal-media-tracker` |
+| [`stack/`](./stack/) | Karaoke Eternal + both providers + the tracker in one Compose project | — |
 
 Both providers implement the official **Karaoke Eternal Song Provider API** (`auth` v0, `song` v0)
-and can be used on their own. The stack is the fast path: one Karaoke Eternal server, both providers,
-one shared karaoke library.
+and can be used on their own. The media tracker is standalone too: it never opens Karaoke Eternal's
+database, it only indexes and renames files in the shared media folder and serves a name feed the
+providers use to hide already-downloaded songs. The stack is the fast path: one Karaoke Eternal server,
+both providers, the tracker and one shared karaoke library.
 
 > **In a hurry?** Clone the repo and run `stack/`:
 >
@@ -50,13 +54,13 @@ one shared karaoke library.
 
 - **One place to change shared behaviour.** Both providers speak the same wire contract, use the same
   Express/TypeScript setup and need the same Docker/CI conventions. A fix to one usually applies to
-  the other.
-- **One release builds both images.** Tagging `v0.1.1` publishes the YouTube and archive.org images
-  together, so the stack can pin matching versions.
+  the other. The tracker is the third consumer of the same conventions.
+- **One release builds every image.** Tagging a version publishes the YouTube, archive.org and media
+  tracker images together, so the stack can pin matching versions.
 - **The stack is first-class.** `stack/` composes the published images; users do not need to build any
-  provider source to get a karaoke server.
-- **Providers stay independently usable.** Each folder has its own `package.json`, Dockerfile, tests
-  and README. A provider can still be extracted into its own repository later without rewriting it.
+  source to get a karaoke server.
+- **Each project stays independently usable.** Every provider and the tracker has its own
+  `package.json`, Dockerfile, tests and README and can be extracted later without a rewrite.
 
 ## Requirements
 
@@ -76,7 +80,7 @@ docker compose up -d
 docker compose ps
 ```
 
-This pulls the latest Karaoke Eternal and the published provider images. Open
+This pulls the latest Karaoke Eternal, the published provider images and the media tracker. Open
 <http://localhost:8080>, create the admin account, add `/mnt/karaoke` as a media folder, then add:
 
 | Provider | URL inside Karaoke Eternal |
@@ -84,7 +88,13 @@ This pulls the latest Karaoke Eternal and the published provider images. Open
 | YouTube | `http://provider:3030` |
 | Archive.org | `http://provider-archive:3030` |
 
-If you want to build the providers from source instead of pulling images, use the build override:
+The media tracker is at <http://localhost:4300/admin/>. It is disabled until you set
+`TRACKER_ADMIN_PASSWORD_HASH` and `TRACKER_SESSION_SECRET` in `stack/.env`; see
+[Media tracker](./stack/README.md#media-tracker-optional). Newly downloaded songs appear in its queue,
+where you can approve the `{artist} - {title}` filename. Both providers automatically hide songs that
+are already in the library.
+
+If you want to build everything from source instead of pulling images, use the build override:
 
 ```bash
 cd stack
@@ -114,16 +124,25 @@ npm run dev
 npm run typecheck
 npm test
 npm run build
+
+# Media tracker (server + admin SPA)
+cd services/media-tracker-service
+npm install
+npm run dev          # tracker API, port 4300
+npm run dev:admin    # Vite dev server for /admin, port 5173
+npm run typecheck
+npm test
+npm run build        # tsc + Vite bundle
 ```
 
-End-to-end tests hit the real upstream and are opt-in:
+End-to-end tests hit the real upstream and are opt-in (the tracker has no network tests):
 
 ```bash
 cd providers/youtube && npm run test:e2e
 cd providers/archive && npm run test:e2e
 ```
 
-`make` from the repository root runs the same checks across both providers:
+`make` from the repository root runs the same checks across both providers and the tracker:
 
 ```bash
 make install
@@ -139,11 +158,12 @@ The provider-specific details, configuration tables and troubleshooting live in
 
 ## Images, releases and tags
 
-Both images are published to **GitHub Container Registry**:
+Both providers and the media tracker are published to **GitHub Container Registry**:
 
 ```text
 ghcr.io/xkrchnav/karaoke-eternal-youtube-provider:{0.1.1, 0.1, 0, latest, sha-…}
 ghcr.io/xkrchnav/karaoke-eternal-archive-provider:{0.1.1, 0.1, 0, latest, sha-…}
+ghcr.io/xkrchnav/karaoke-eternal-media-tracker:{0.2.0, 0.2, 0, latest, sha-…}   # next release
 ```
 
 Cut a release:
@@ -154,25 +174,30 @@ git push origin v0.1.1
 ```
 
 The [release workflow](./.github/workflows/release.yml) builds `linux/amd64` + `linux/arm64` for
-both providers, pushes the images with SBOM and provenance, and creates one GitHub Release.
-The stack pins the `0.1` image tags by default; set `YOUTUBE_PROVIDER_TAG` / `ARCHIVE_PROVIDER_TAG`
-in `stack/.env` to move to another release.
+both providers and the tracker, pushes the images with SBOM and provenance, and creates one GitHub
+Release. The stack pins the `0.1` provider tags and the `latest` tracker tag by default; set
+`YOUTUBE_PROVIDER_TAG` / `ARCHIVE_PROVIDER_TAG` / `MEDIA_TRACKER_TAG` in `stack/.env` to move to
+another release.
 
-The `v0.1.1` images are public. If a later package is private, open it under the repository owner's
-**Packages** tab → *Package settings* → *Change visibility* → **Public** for both images, otherwise
-`docker pull` needs a login.
+The `v0.1.1` provider images are public. The media tracker image is published by the first release
+after this change; until then use the local build override or `docker build
+services/media-tracker-service`. If a package is private, open it under the repository owner's
+**Packages** tab → *Package settings* → *Change visibility* → **Public**, otherwise `docker pull`
+needs a login.
 
 ## Repository layout
 
 ```text
 karaoke-eternal-providers/
 ├─ .github/
-│  ├─ workflows/ci.yml        # typecheck + tests + build both providers, build + smoke-test images
+│  ├─ workflows/ci.yml        # typecheck + tests + build all projects and images
 │  ├─ workflows/release.yml   # v* tag → both multi-arch images + one GitHub Release
 │  └─ dependabot.yml          # npm per provider, Actions, Docker base images
 ├─ providers/
 │  ├─ youtube/                # full standalone provider project
 │  └─ archive/                # full standalone provider project
+├─ services/
+│  └─ media-tracker-service/  # tracker API + admin SPA (React/Vite) + SQLite
 ├─ stack/
 │  ├─ docker-compose.yml      # published images (normal user path)
 │  ├─ docker-compose.build.yml# local source build override
@@ -184,7 +209,8 @@ karaoke-eternal-providers/
 ```
 
 Each provider folder keeps its own `README.md`, `AGENTS.md`, `Dockerfile`, `docker-compose.yml` and
-tests, so it still works when opened directly.
+tests, so it still works when opened directly. The tracker has the same self-contained layout plus
+`admin-ui/`.
 
 ## Adding another provider
 
@@ -207,6 +233,11 @@ The stack covers the whole setup; the short version:
    `http://provider-archive:3030`, then enable their **Songs** sections.
 3. **Search** — YouTube results arrive as MP4; archive.org results arrive as an MP3+CDG pair. Both
    are ingested as normal library songs when the provider reports `complete`.
+4. **Curation (optional)** — the media tracker indexes the same folder and queues new files at
+   `http://localhost:4300/admin/`. Approving a file renames it to `{artist} - {title}`; Karaoke Eternal
+   sees the new name on its next scan. The tracker never touches Karaoke Eternal's database.
+5. **Dedupe** — both providers read the tracker's original-names feed, so a song that is already on
+   disk (under its original or curated name) is not offered again.
 
 The providers require Karaoke Eternal **v2.1.0 or newer** (the release that introduced providers).
 
