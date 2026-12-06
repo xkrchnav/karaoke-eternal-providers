@@ -49,7 +49,7 @@ inside the monorepo; the repository-level conventions live in [`../../AGENTS.md`
 
 | Symptom | Cause / fix |
 | --- | --- |
-| `node:sqlite` missing | Node < 22.13. The service requires Node 22.13+ (engine field); Docker uses `node:22-bookworm-slim`. |
+| `node:sqlite` missing | Node.js is older than 26. The service requires Node 26 LTS+ (engine field); Docker uses `node:26-bookworm-slim`. |
 | Everything reported as `unlinked` | The tracker's `MEDIA_ROOT` does not correspond to a Karaoke Eternal library path, or `ETERNAL_DB_FILE` has the wrong name (official image: `database.sqlite3`). |
 | `SQLITE_BUSY` on writes | Karaoke Eternal holds the DB. Retries are bounded; the unit is marked `conflict` and nothing is written. Stop Karaoke Eternal for bulk changes or retry later. |
 | Wrong `artistNorm`/`titleNorm` | `normalizeSongText` must mirror Eternal's `normalizeStr` exactly. Do not "improve" it; changing it makes Eternal create duplicate songs on its next scan. |

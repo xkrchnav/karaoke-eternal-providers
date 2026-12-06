@@ -65,7 +65,7 @@ library.
 
 ## Requirements
 
-- **Node.js 22 LTS or newer** for development and tests.
+- **Node.js 26 LTS or newer** for development and tests.
 - **Docker + Docker Compose v2** for the stack and for image builds.
 - Network access to YouTube for the YouTube provider and to `archive.org` for the archive provider.
 - No shared tooling is required: each provider installs its own dependencies.

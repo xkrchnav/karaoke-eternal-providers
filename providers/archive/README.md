@@ -83,7 +83,7 @@ What it does:
 
 ## 2. Requirements
 
-- **Node.js 22 LTS or newer** (ESM, `node:test`, the global `fetch`).
+- **Node.js 26 LTS or newer** (ESM, `node:test`, the global `fetch`).
 - **Network access** to `archive.org` and its download hosts (`*.archive.org`).
 - Optional: **Docker + Docker Compose** for the all-in-one deployment.
 
@@ -93,7 +93,7 @@ downloads files over HTTPS.
 Check the tooling:
 
 ```bash
-node --version     # v22.x or newer
+node --version     # v26.x or newer
 ```
 
 ---
@@ -396,7 +396,7 @@ npm run typecheck
 ## 8. Production deployment with Docker
 
 The image is a multi-stage build: dependencies → TypeScript build → slim runtime
-(`node:22-bookworm-slim` + `ca-certificates` + `tini`), running as the unprivileged `node` user
+(`node:26-bookworm-slim` + `ca-certificates` + `tini`), running as the unprivileged `node` user
 (UID 1000). There is no ffmpeg/yt-dlp because no media processing is involved.
 
 ```bash

@@ -40,32 +40,18 @@ updates:
         patterns:
           - '*'
 
+  # Node base images are intentionally not pinned: Dependabot may propose new Node majors.
   - package-ecosystem: docker
     directory: /providers/youtube
     schedule:
       interval: weekly
-    ignore:
-      # The runtime is pinned to Node 22 LTS (see providers/youtube/AGENTS.md § 8).
-      - dependency-name: node
-        update-types:
-          - version-update:semver-major
 
   - package-ecosystem: docker
     directory: /providers/archive
     schedule:
       interval: weekly
-    ignore:
-      # The runtime is pinned to Node 22 LTS (see providers/archive/AGENTS.md § 8).
-      - dependency-name: node
-        update-types:
-          - version-update:semver-major
 
   - package-ecosystem: docker
     directory: /services/media-tracker-service
     schedule:
       interval: weekly
-    ignore:
-      # The runtime is pinned to Node 22 LTS; node:sqlite needs Node >= 22.13.
-      - dependency-name: node
-        update-types:
-          - version-update:semver-major

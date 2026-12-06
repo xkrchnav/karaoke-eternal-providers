@@ -127,7 +127,7 @@ Unsupported extensions are ignored by the scanner.
 
 ## Requirements
 
-- **Node.js 22.13+** (the service uses the built-in `node:sqlite`; no native modules to compile).
+- **Node.js 26 LTS or newer** (the service uses the built-in `node:sqlite`; no native modules to compile).
 - A Karaoke Eternal installation whose SQLite DB is reachable, and a **readable** mount of the media
   folder(s) that Karaoke Eternal indexes.
 - For writes: a **writable** mount of the directory that contains the Eternal DB (to get `-wal`/`-shm`

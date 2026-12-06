@@ -80,7 +80,7 @@ What it does:
 
 ## 2. Requirements
 
-- **Node.js 22 LTS or newer** (the code uses ESM, `node:test` and the global `fetch`).
+- **Node.js 26 LTS or newer** (the code uses ESM, `node:test` and the global `fetch`).
 - **yt-dlp** on `PATH` (or `YTDLP_PATH`), recent enough for the current YouTube changes:
   - macOS/Linux: `pipx install yt-dlp` or `pip install -U yt-dlp`
   - Windows: `winget install yt-dlp.yt-dlp` or download `yt-dlp.exe`
@@ -91,7 +91,7 @@ What it does:
 Check the tooling:
 
 ```bash
-node --version     # v22.x or newer
+node --version     # v26.x or newer
 yt-dlp --version
 ffmpeg -version
 ```

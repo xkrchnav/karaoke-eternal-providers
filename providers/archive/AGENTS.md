@@ -15,7 +15,7 @@ Song Provider API (`auth` v0, `song` v0). Karaoke Eternal calls it to search arc
 **MP3+G** karaoke song and to download both halves — the `.mp3` and its `.cdg` lyric file — into a
 media folder, where Karaoke Eternal picks them up as a normal library song.
 
-- Runtime: **Node.js 22 LTS**, ESM (`"type": "module"`), TypeScript compiled with `tsc`, `tsx` for dev.
+- Runtime: **Node.js 26 LTS**, ESM (`"type": "module"`), TypeScript compiled with `tsc`, `tsx` for dev.
 - Upstream: **archive.org** only. Metadata comes from `https://archive.org/metadata/<id>`; files come
   from `https://archive.org/download/<id>/<file>`. There is no yt-dlp, ffmpeg or media processing.
 - Contract source of truth: <https://github.com/bhj/reference-provider-song>. The provider must remain
@@ -142,7 +142,7 @@ travel as a single path segment, and paths are not stable if the item is re-uplo
 ## 6. Commands
 
 ```bash
-npm install            # Node 22+
+npm install            # Node 26+
 npm run dev            # tsx watch, port 3030
 npm run build          # tsc → dist/
 npm start              # node dist/index.js
@@ -185,7 +185,7 @@ docker compose config            # validate compose syntax after editing it
 ## 8. Docker
 
 - Multi-stage: `deps` (`npm ci --omit=dev`) → `build` (`npm run build`) → `runtime`
-  (`node:22-bookworm-slim` + `ca-certificates` + `tini`). There is deliberately no ffmpeg/yt-dlp.
+  (`node:26-bookworm-slim` + `ca-certificates` + `tini`). There is deliberately no ffmpeg/yt-dlp.
 - Runtime runs as `node` (UID 1000) under `tini`; compose overrides with `PUID`/`PGID`.
 - `TMP_DIR=/tmp/karaoke-provider` lives on the container filesystem, so the final move may cross
   devices — `moveIntoPlace()` falls back to a `.part` copy on `EXDEV`. Do not point `TMP_DIR` inside
