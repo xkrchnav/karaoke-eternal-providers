@@ -1,6 +1,6 @@
 {
   "name": "karaoke-eternal-archive-provider",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Karaoke Eternal song provider that downloads MP3+G (MP3 + CDG) karaoke songs from archive.org collections.",
   "type": "module",
   "license": "MIT",

@@ -37,7 +37,7 @@ docker compose ps
 
 Open <http://localhost:8080>, create the admin account, then configure the providers (below).
 
-> The `0.2` images are published by the latest `0.2.x` release (`v0.2.1`). If a pull is denied, open that
+> The `0.2` images are published by the latest `0.2.x` release (`v0.2.2`). If a pull is denied, open that
 > package under the repository owner's **Packages** tab → *Package settings* → *Change visibility* →
 > **Public**, or run `docker login ghcr.io`. The local build below works without GHCR.
 
