@@ -98,8 +98,14 @@ describe('loadConfig', () => {
   });
 
   it('keeps only the base name of ETERNAL_DB_FILE', () => {
+    // POSIX-style paths use the same separator on every platform this suite runs on.
     assert.equal(loadConfig({ ETERNAL_DB_FILE: '/srv/config/database.sqlite3' }).eternalDbFile, 'database.sqlite3');
-    assert.equal(loadConfig({ ETERNAL_DB_FILE: 'C:\\data\\database.sqlite3' }).eternalDbFile, 'database.sqlite3');
+    assert.equal(loadConfig({ ETERNAL_DB_FILE: 'database.sqlite3' }).eternalDbFile, 'database.sqlite3');
+    // Backslashes are path separators only on Windows; `path.basename` follows the
+    // host platform, so assert the Windows behaviour only there.
+    if (process.platform === 'win32') {
+      assert.equal(loadConfig({ ETERNAL_DB_FILE: 'C:\\data\\database.sqlite3' }).eternalDbFile, 'database.sqlite3');
+    }
   });
 
   it('rejects invalid numbers', () => {
