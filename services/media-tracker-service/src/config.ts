@@ -130,6 +130,20 @@ function assertNoOverlap(a: readonly string[], aName: string, b: readonly string
 }
 
 /**
+ * Accepts both a raw argon2 PHC string and the form where every `$` was doubled
+ * for Docker Compose (for example a single-quoted value in `stack/.env`, where
+ * Compose does not unescape `$$`). PHC segments never contain `$` themselves, so
+ * collapsing `$$` pairs is unambiguous.
+ */
+export function normalizePasswordHash(value: string): string {
+  let normalized = value.trim();
+  while (normalized.includes('$$')) {
+    normalized = normalized.replaceAll('$$', '$');
+  }
+  return normalized;
+}
+
+/**
  * Reads the whole configuration from the environment. Throws on invalid values.
  */
 export function loadConfig(env: Env = process.env): Config {
@@ -146,11 +160,15 @@ export function loadConfig(env: Env = process.env): Config {
   assertNoOverlap(singleFileExts, 'SINGLE_FILE_EXTS', pairedSidecarExts, 'PAIRED_SIDECAR_EXTS');
   assertNoOverlap(pairedAudioExts, 'PAIRED_AUDIO_EXTS', pairedSidecarExts, 'PAIRED_SIDECAR_EXTS');
 
-  const adminPasswordHash = readString(env, 'TRACKER_ADMIN_PASSWORD_HASH') ?? null;
+  const adminPasswordHash =
+    normalizePasswordHash(readString(env, 'TRACKER_ADMIN_PASSWORD_HASH') ?? '') || null;
   if (adminPasswordHash !== null && !adminPasswordHash.startsWith('$argon2')) {
     throw new Error(
       'Invalid TRACKER_ADMIN_PASSWORD_HASH: expected an argon2 PHC string starting with "$argon2" ' +
-        '(generate one with `npm run tracker:hash-password -- --password \'...\'`)',
+        `(got ${adminPasswordHash.length} characters). ` +
+        'In stack/.env, Docker Compose expands "$" characters: use "$$argon2id$$v=19$$m=...$$...$$..." ' +
+        'unquoted or in double quotes, or keep the raw hash in single quotes (doubled dollars are accepted). ' +
+        'An unescaped single "$" is consumed by Compose and cannot be recovered — regenerate the hash and escape it.',
     );
   }
 

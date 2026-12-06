@@ -129,6 +129,32 @@ test('admin configuration requires a valid hash and a long secret', () => {
   assert.equal(config.sessionSecret, 'x'.repeat(32));
 });
 
+test('a Compose-escaped admin hash (doubled dollars) is accepted', () => {
+  const config = loadConfig({
+    ...EMPTY_ENV,
+    TRACKER_ADMIN_PASSWORD_HASH:
+      '$$argon2id$$v=19$$m=65536,t=3,p=4$$c2FsdA$$aGFzaA',
+    TRACKER_SESSION_SECRET: 'x'.repeat(32),
+  });
+
+  assert.equal(
+    config.adminPasswordHash,
+    '$argon2id$v=19$m=65536,t=3,p=4$c2FsdA$aGFzaA',
+  );
+});
+
+test('a hash mangled by Compose interpolation gets an actionable error', () => {
+  assert.throws(
+    () =>
+      loadConfig({
+        ...EMPTY_ENV,
+        TRACKER_ADMIN_PASSWORD_HASH: '=19=65536,t=3,p=4',
+        TRACKER_SESSION_SECRET: 'x'.repeat(32),
+      }),
+    /Docker Compose expands|escape it/,
+  );
+});
+
 test('custom filenames and cookie names are validated', () => {
   const config = loadConfig({
     ...EMPTY_ENV,

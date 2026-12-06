@@ -176,13 +176,18 @@ docker compose run --rm media-tracker node dist/cli/hashPassword.js --password '
 ```
 
 Put the result in `stack/.env`. The hash contains `$`, so **double every `$`** so Compose passes it
-through literally:
+through literally. Use the value unquoted or double-quoted:
 
 ```dotenv
 TRACKER_ADMIN_USERNAME=admin
 TRACKER_ADMIN_PASSWORD_HASH=$$argon2id$$v=19$$m=65536,t=3,p=4$$...
 TRACKER_SESSION_SECRET=<a long random string, at least 32 characters>
 ```
+
+Single quotes around the doubled value also work (the tracker accepts `$$`), but never leave an
+unescaped single `$` in `.env`: Compose consumes it and the value becomes unusable (for example
+`=19=65536…`). If you see `Invalid TRACKER_ADMIN_PASSWORD_HASH`, regenerate the hash and double every
+`$`.
 
 ```bash
 docker compose up -d media-tracker

@@ -300,7 +300,8 @@ npm run tracker:hash-password -- --password 'your admin password'
 ```
 
 The hash is a PHC string containing `$` characters. In a Docker Compose `.env` file, double every `$`
-(`$$argon2id$$v=19$$...`) so Compose does not treat it as interpolation.
+(`$$argon2id$$v=19$$...`) so Compose does not treat it as interpolation. Single quotes around the
+doubled value also work; an unescaped single `$` is consumed by Compose and cannot be recovered.
 
 ### Curation
 
