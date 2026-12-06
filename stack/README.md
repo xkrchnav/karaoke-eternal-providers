@@ -159,12 +159,20 @@ before a bulk curation session, since renames are real filesystem changes.
 
 ### 1. Enable the admin UI
 
-The UI is disabled until a password hash and session secret are configured:
+The UI is disabled until a password hash and session secret are configured. Generate the hash from the
+project checkout:
 
 ```bash
 cd ../services/media-tracker-service
 npm ci
 npm run tracker:hash-password -- --password 'your admin password'
+```
+
+If you run Docker only, use the built image instead (the runtime image contains the compiled CLI):
+
+```bash
+# from stack/, after the tracker image has been built once
+docker compose run --rm media-tracker node dist/cli/hashPassword.js --password 'your admin password'
 ```
 
 Put the result in `stack/.env`. The hash contains `$`, so **double every `$`** so Compose passes it
@@ -317,6 +325,7 @@ You can also set `PUID`/`PGID` to the owner of that folder, or `chown -R 1000:10
 | Tracker reports `conflict`/`incomplete` | A pair is missing one half, two audio files share one sidecar, or byte-identical duplicates exist. Fix the files in `media/`, then trigger `POST /api/rescan`. |
 | Tracker logs `media tracker unavailable` in the providers, or songs you already have still appear | The tracker is stopped/cold, or `MEDIA_TRACKER_URL` is typo'd. `docker compose logs media-tracker`, `curl http://localhost:4300/health`; providers keep searching unfiltered until it recovers. The provider feed is cached for 60 s. |
 | `/admin` returns 503 | `TRACKER_ADMIN_PASSWORD_HASH`/`TRACKER_SESSION_SECRET` are unset or the hash was mangled by `$` interpolation in `.env`. Double every `$` and recreate the container. |
+| Tracker restarts with `table rename_events has no column named performed_by` | The image is the old PR #6 build. Rebuild/pull the new tracker image; its first start migrates an existing PR #6 tracker volume automatically. Deleting the `media-tracker-data` volume is also safe if you prefer a clean index. |
 | Tracker container restarts with a permissions error on `/data` or `/media` | `PUID`/`PGID` do not match the owner of the `media-tracker-data` volume / media folder; fix them, or `docker compose down -v` to recreate the volume (the index is rebuilt by the next scan). |
 | Approval says “the file changed since it was scanned” | The file was modified after the last scan. Trigger a rescan and approve again. |
 
