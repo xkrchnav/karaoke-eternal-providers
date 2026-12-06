@@ -472,7 +472,7 @@ git tag -a v0.1.0 -m "v0.1.0"
 git push origin v0.1.0
 ```
 
-Resulting image tags: `ghcr.io/xkrchnav/karaoke-eternal-archive-provider:0.2.0`, `:0.2`, `:0`, `:latest` and `:sha-<commit>`.
+Resulting image tags: `ghcr.io/xkrchnav/karaoke-eternal-archive-provider:0.2.1`, `:0.2`, `:0`, `:latest` and `:sha-<commit>`.
 `latest` is skipped for pre-release tags (anything with a `-`, e.g. `v0.2.0-rc1`).
 
 **GHCR visibility:** the `v0.1.0` images are public. If a future package is private, open it under the

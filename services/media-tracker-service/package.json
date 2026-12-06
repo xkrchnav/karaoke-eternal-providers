@@ -1,6 +1,6 @@
 {
   "name": "karaoke-eternal-media-tracker-service",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Karaoke Eternal media tracker: content-fingerprint tracking, admin curation UI for renaming media, and a provider-facing feed so providers hide already-downloaded songs. It never opens the Karaoke Eternal database.",
   "type": "module",
   "license": "MIT",
@@ -61,5 +61,3 @@
     "vite": "^8.4.1"
   }
 }
-
-
