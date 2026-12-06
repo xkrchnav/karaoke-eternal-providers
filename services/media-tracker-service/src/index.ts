@@ -44,7 +44,10 @@ async function main(): Promise<void> {
   }
 
   if (config.adminPasswordHash === null) {
-    logger.warn('TRACKER_ADMIN_PASSWORD_HASH is not set; the admin UI is disabled (503) and no files are curated');
+    logger.warn(
+      'TRACKER_ADMIN_PASSWORD_HASH is not set; the admin UI is disabled (503) and no files are curated. ' +
+        'Set TRACKER_ADMIN_PASSWORD_HASH and TRACKER_SESSION_SECRET to enable /admin; scanning and the provider feed keep working without them.',
+    );
   }
 
   const repository = openTrackerRepository({ dbPath: config.trackerDbPath, logger });

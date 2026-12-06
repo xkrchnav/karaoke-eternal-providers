@@ -84,11 +84,12 @@ test('AuthService login, session verification and sliding refresh', async () => 
 
   const session = auth.verifySession(good.token);
   assert.equal(session?.username, 'admin');
-  assert.equal(auth.verifySession(good.token, realNow + 3_600_001), null);
+  const justExpired = good.session.expiresAt * 1000 + 1_000;
+  assert.equal(auth.verifySession(good.token, justExpired), null);
   assert.equal(auth.verifySession('garbage', realNow), null);
 
   assert.equal(auth.shouldRefresh(good.session, realNow), false);
-  assert.equal(auth.shouldRefresh(good.session, realNow + 6 * 60_000), true);
+  assert.equal(auth.shouldRefresh(good.session, good.session.issuedAt * 1000 + 6 * 60_000), true);
 });
 
 test('AuthService is disabled without a configured hash', () => {

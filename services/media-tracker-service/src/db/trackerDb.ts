@@ -293,8 +293,20 @@ export function openTrackerRepository(options: OpenTrackerRepositoryOptions): Tr
     db.exec('PRAGMA journal_mode = WAL;');
     db.exec('PRAGMA synchronous = NORMAL;');
     db.exec('PRAGMA busy_timeout = 5000;');
-    db.exec('PRAGMA foreign_keys = ON;');
+
+    // Migrations may rebuild tables (the legacy PR #6 schema does); foreign-key
+    // enforcement must be off while child tables are dropped/recreated. There is
+    // no concurrent access yet, and the check below verifies the result.
+    db.exec('PRAGMA foreign_keys = OFF;');
     migrate(db, logger);
+    db.exec('PRAGMA foreign_keys = ON;');
+
+    const violations = db.prepare('PRAGMA foreign_key_check').all();
+    if (violations.length > 0) {
+      logger.warn('tracker database has foreign-key violations after migration', {
+        count: violations.length,
+      });
+    }
   } catch (error) {
     db.close();
     throw error;

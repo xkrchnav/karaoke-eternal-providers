@@ -119,6 +119,27 @@ npm start                          # http://localhost:4300
 The tracker needs a persistent `TRACKER_DB_PATH` and a **read-write** `MEDIA_ROOT` (it writes curated
 renames there). It never needs access to `Karaoke Eternal`'s data folder.
 
+If you run Docker only, generate the admin hash from the built image instead of `npm ci`:
+
+```bash
+cd stack
+docker compose run --rm media-tracker node dist/cli/hashPassword.js --password 'your admin password'
+```
+
+### Upgrading from the PR #6 preview
+
+The first implementation (PR #6) used the same `PRAGMA user_version = 1` but a different schema. On the
+first start the new service detects it and rebuilds it in place (migration v2):
+
+- tracked units, files, rename events, scan runs and scanner issues are kept;
+- `status = 'unlinked'` becomes `active`, and the Eternal-only `eternal_*` / `*_abs_path` columns are dropped;
+- the curation tables (`curation_queue`, `known_artists`, `locks`) are created;
+- legacy rename events are attributed to `scanner` (they were Eternal reconciliation entries).
+
+Back up `TRACKER_DB_PATH` before upgrading anyway. Downgrading to the PR #6 image after the migration is
+not supported. If you prefer a clean index, stop the tracker, delete the tracker database/volume and
+restart; the next scan rebuilds it (files already renamed on disk stay renamed).
+
 ---
 
 ## Admin curation workflow
@@ -359,6 +380,8 @@ and the SPA, then a slim runtime containing only production dependencies and the
 - curation: single/pair approvals, collisions, missing files, locks, skip/unskip/reopen, auto-approval,
   blocklist, failed-approval fallback, known artists;
 - the HTTP API: auth, CSRF, queue/approve, SPA fallback, disabled-admin 503;
+- an in-place upgrade of a legacy PR #6 database (units/files/audit preserved, `unlinked` mapped to
+  `active`, Eternal-only columns removed);
 - end-to-end service scans: queue creation, original-name preservation after approval, missing-unit
   exclusion from the feed, external renames, duplicate conflicts, incomplete pairs, idempotent rescans.
 
@@ -387,6 +410,7 @@ No test touches the network or a real Karaoke Eternal database.
 | Symptom | Fix |
 | --- | --- |
 | `/admin` returns 503 | Set `TRACKER_ADMIN_PASSWORD_HASH` **and** `TRACKER_SESSION_SECRET` (≥ 32 chars), then restart. |
+| `Fatal: table rename_events has no column named performed_by` | The container is still the old PR #6 build. Rebuild/pull the new tracker image; the legacy database is migrated automatically on the next start (or delete the tracker volume to start clean). |
 | Login always fails | The hash must be argon2id and passed unmangled. In Compose `.env`, double the `$` characters. |
 | Queue is empty on first start | The first scan runs in the background. Check `/health` (`lastScan`), `docker logs`, and `LOG_LEVEL=debug`. |
 | A file never appears | Its extension is not in the configured lists, or it is a lone `.mp3`/`.cdg` reported under Issues. |

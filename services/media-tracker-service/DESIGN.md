@@ -68,6 +68,15 @@ the only module that writes to the media folder. The repository is the only modu
 Migrations live in `src/db/migrations.ts` and are versioned with `PRAGMA user_version`. Never edit a
 released migration; append a new one.
 
+Version 2 is a programmatic migration for databases created by the PR #6 preview. That implementation
+also used `user_version = 1`, but its `tracked_media` table had `current_abs_path`/`eternal_*` columns
+and its `rename_events` table had `applied_to_eternal`/`error` instead of `performed_by`. Because the
+version number matches, a plain version-1 migration would be skipped and preparing the new statements
+would fail. Version 2 detects the legacy columns, copies the useful rows into new tables, maps the
+obsolete `unlinked` status to `active`, drops the Eternal-only columns, recreates the indexes and adds
+the curation tables. Foreign-key enforcement is disabled only while migrations run and the connection
+runs `PRAGMA foreign_key_check` afterwards.
+
 ### `tracked_media`
 
 One row per logical unit.
