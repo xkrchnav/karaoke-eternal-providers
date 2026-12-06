@@ -1,6 +1,6 @@
 {
   "name": "karaoke-eternal-youtube-provider",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Karaoke Eternal song provider that downloads karaoke videos from YouTube using yt-dlp and ffmpeg.",
   "type": "module",
   "license": "MIT",
