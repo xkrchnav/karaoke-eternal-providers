@@ -1,6 +1,7 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss";
+
+/* Tailwind 4 replaces the v3 `darkMode: 'class'` option with a custom variant. */
+@custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
   html {

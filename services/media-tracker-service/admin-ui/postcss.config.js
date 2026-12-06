@@ -1,17 +1,13 @@
-import { fileURLToPath } from 'node:url';
-
-import autoprefixer from 'autoprefixer';
-import tailwindcss from 'tailwindcss';
+import tailwindcss from '@tailwindcss/postcss';
 
 /**
  * PostCSS configuration for the admin SPA.
  *
- * The Tailwind config is passed by absolute path: Vite builds with the service
- * root as its working directory, and Tailwind's default lookup would otherwise
- * look for `/tailwind.config.js` there instead of next to this file.
+ * Tailwind CSS 4 ships its PostCSS plugin as `@tailwindcss/postcss`; the old
+ * `tailwindcss` plugin entry point was removed. The v4 engine detects content
+ * sources from the stylesheet directory, so the `tailwind.config.js` file is
+ * no longer needed for content paths or `darkMode` (see `styles.css`).
  */
-const tailwindConfig = fileURLToPath(new URL('./tailwind.config.js', import.meta.url));
-
 export default {
-  plugins: [tailwindcss({ config: tailwindConfig }), autoprefixer()],
+  plugins: [tailwindcss()],
 };
