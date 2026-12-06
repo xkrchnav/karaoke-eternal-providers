@@ -93,8 +93,9 @@ The tracker has no network tests: `npm test` uses temp media folders and temp SQ
 3. The release workflow builds `linux/amd64` + `linux/arm64` for both providers and the tracker and
    creates one GitHub Release.
 4. Make all GHCR packages public the first time (Packages → package → settings → visibility).
-5. Bump the default image tags in `stack/docker-compose.yml` / `.env.example` when the stack should
-   move to the new release.
+5. The stack follows `latest` for the provider and tracker images by default (in
+   `stack/docker-compose.yml` / `.env.example`); update the release version references in the root and
+   stack READMEs at the same time.
 
 ## Gotchas
 
@@ -102,7 +103,7 @@ The tracker has no network tests: `npm test` uses temp media folders and temp SQ
 | --- | --- |
 | GitHub Actions does not run a workflow | Only root `.github/workflows/` is executed. Provider folders must not rely on their old nested workflows; the monorepo root owns CI and releases. |
 | Docker build fails with "package-lock not found" | The build context is `providers/<name>`, not the repository root. Keep each Dockerfile relative to its provider folder. |
-| Stack pulls old code | `stack/docker-compose.yml` uses published images. Use `docker-compose.build.yml` for local source builds. |
+| Stack pulls old code | `stack/docker-compose.yml` uses published `latest` images; Compose does not re-pull an image that is already present. Run `docker compose pull`, or use `docker-compose.build.yml` for local source builds. |
 | GHCR pull is denied | The package is private. Make it public in the package settings. |
 | Provider tests accidentally hit the network | `npm test` must stay offline; real upstream tests are `npm run test:e2e` only. |
 | `/admin` returns 503 | `TRACKER_ADMIN_PASSWORD_HASH` / `TRACKER_SESSION_SECRET` are unset or the hash is invalid. `UNSAFE_ANONYMOUS=true` skips the login entirely and is unsafe on an untrusted network. |

@@ -12,8 +12,11 @@ name: karaoke-eternal-stack
 #   http://provider-archive:3030
 # and the providers reach the tracker at http://media-tracker:4300.
 #
-# By default this file uses the published GHCR images. To build from the
-# providers and the tracker in this monorepo instead:
+# By default this file uses the published GHCR images and follows `latest` for
+# all three, so a plain `docker compose up -d` on a fresh checkout fetches the
+# Karaoke Eternal image, both providers and the tracker. Pin a release with
+# YOUTUBE_PROVIDER_TAG / ARCHIVE_PROVIDER_TAG / MEDIA_TRACKER_TAG in .env.
+# To build from the providers and the tracker in this monorepo instead:
 #   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 
 services:
@@ -31,7 +34,7 @@ services:
     restart: unless-stopped
 
   provider:
-    image: ghcr.io/xkrchnav/karaoke-eternal-youtube-provider:${YOUTUBE_PROVIDER_TAG:-0.2}
+    image: ghcr.io/xkrchnav/karaoke-eternal-youtube-provider:${YOUTUBE_PROVIDER_TAG:-latest}
     container_name: karaoke-eternal-youtube-provider
     ports:
       - "${YOUTUBE_PROVIDER_PORT:-3030}:3030"
@@ -53,7 +56,7 @@ services:
     restart: unless-stopped
 
   provider-archive:
-    image: ghcr.io/xkrchnav/karaoke-eternal-archive-provider:${ARCHIVE_PROVIDER_TAG:-0.2}
+    image: ghcr.io/xkrchnav/karaoke-eternal-archive-provider:${ARCHIVE_PROVIDER_TAG:-latest}
     container_name: karaoke-eternal-archive-provider
     ports:
       - "${ARCHIVE_PROVIDER_PORT:-3031}:3030"
@@ -78,7 +81,7 @@ services:
   # "{artist} - {title}". Providers read the same index so they can hide songs
   # that are already downloaded. The tracker never opens Karaoke Eternal's DB.
   media-tracker:
-    image: ghcr.io/xkrchnav/karaoke-eternal-media-tracker:${MEDIA_TRACKER_TAG:-0.2}
+    image: ghcr.io/xkrchnav/karaoke-eternal-media-tracker:${MEDIA_TRACKER_TAG:-latest}
     container_name: karaoke-eternal-media-tracker
     ports:
       - "${MEDIA_TRACKER_PORT:-4300}:4300"
@@ -102,6 +105,9 @@ services:
       UNSAFE_ANONYMOUS: ${UNSAFE_ANONYMOUS:-false}
       AUTO_APPROVE_KNOWN_ARTISTS: ${AUTO_APPROVE_KNOWN_ARTISTS:-true}
       AUTO_APPROVE_BLOCKLIST: ${AUTO_APPROVE_BLOCKLIST:-unknown,various,various artists}
+      # Minimum typed length before the artist autocomplete also matches names
+      # in the middle, not only names that start with the typed text.
+      ARTIST_SUGGEST_MIN_CHARS: ${ARTIST_SUGGEST_MIN_CHARS:-3}
       FILENAME_MAX_LENGTH: ${FILENAME_MAX_LENGTH:-180}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:
