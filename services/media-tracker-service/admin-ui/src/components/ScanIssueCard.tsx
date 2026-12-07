@@ -3,8 +3,8 @@ import type { ScanIssue } from '../types';
 import { Badge } from './Badge';
 
 /**
- * A scanner-reported issue. It has no tracked-media id, so there is no
- * per-unit re-scan action here; the next full scan resolves it automatically.
+ * A scanner-reported issue. It is not tied to a tracked unit and clears on the
+ * next complete scan, which "Rescan library" in the page header can start.
  */
 export function ScanIssueCard({ issue }: { issue: ScanIssue }) {
   return (

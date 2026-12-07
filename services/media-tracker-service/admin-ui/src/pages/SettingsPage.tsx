@@ -225,8 +225,10 @@ export function SettingsPage() {
                     Maximum filename length
                   </dt>
                   <dd className="mt-2 text-sm text-slate-700 dark:text-slate-300">
-                    {formatNumber(settings.filenameMaxLength)} characters in the{' '}
-                    <code className="font-mono text-xs">{'{artist} - {title}'}</code> base name
+                    {formatNumber(settings.filenameMaxLength)} bytes (UTF-8) in the{' '}
+                    <code className="font-mono text-xs">{'{artist} - {title}'}</code> base name; longer
+                    names are shortened. Accented letters and other non-ASCII characters use 2–4 bytes
+                    each.
                   </dd>
                 </div>
               </dl>

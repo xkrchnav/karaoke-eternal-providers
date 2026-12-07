@@ -1,46 +1,27 @@
-import { useId, useState } from 'react';
-import { useMutation } from '@tanstack/react-query';
-
-import { apiPost, errorMessage } from '../api';
 import { formatBytes, formatDateTime, formatRelativeTime } from '../lib/format';
-import type { RescanResponse, TrackedUnit } from '../types';
-import { InlineError, InlineNotice } from './State';
-import { Spinner } from './Spinner';
+import type { TrackedUnit } from '../types';
 import { MediaKindBadge, TrackedStatusBadge, trackedStatusLabel } from './StatusBadges';
 
 function approvalBlockReason(unit: TrackedUnit): string {
   if (unit.status === 'conflict') {
-    return 'Approve is disabled: this unit conflicts with other files. Resolve the conflict, then re-scan the unit.';
+    return 'Approval is blocked: this unit conflicts with other files. Resolve the conflict, then rescan the library.';
   }
   if (unit.status === 'incomplete') {
-    return 'Approve is disabled: this unit is incomplete. Restore the missing file, then re-scan the unit.';
+    return 'Approval is blocked: this unit is incomplete. Restore the missing file, then rescan the library.';
   }
-  return `Approve is disabled while the unit is ${trackedStatusLabel(unit.status)}.`;
+  return `Approval is blocked while the unit is ${trackedStatusLabel(unit.status)}.`;
 }
 
 /**
  * A tracked unit that needs manual intervention (conflict/incomplete).
  *
- * There is deliberately no approval call here: the issues response does not
- * carry a queue id and the curation service refuses non-active units anyway.
+ * Informational only: the issues response carries no queue id, the curation
+ * service refuses non-active units, and a rescan always covers the whole
+ * library, so the page header offers a single "Rescan library" action instead.
  */
 export function IssueUnitCard({ unit }: { unit: TrackedUnit }) {
-  const reasonId = useId();
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const isPair = unit.mediaKind === 'pair';
   const reason = approvalBlockReason(unit);
-
-  const rescanMutation = useMutation({
-    mutationFn: () => apiPost<RescanResponse>(`/rescan/${unit.id}`),
-    onMutate: () => {
-      setError(null);
-      setNotice(null);
-    },
-    onSuccess: () =>
-      setNotice('Re-scan requested. This unit will update after the scan finishes.'),
-    onError: (mutationError) => setError(errorMessage(mutationError)),
-  });
 
   return (
     <li className="card p-4 sm:p-5">
@@ -92,39 +73,6 @@ export function IssueUnitCard({ unit }: { unit: TrackedUnit }) {
       <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
         {reason}
       </p>
-
-      <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <button
-          type="button"
-          className="btn btn-approve w-full"
-          disabled
-          aria-describedby={reasonId}
-          title={reason}
-        >
-          Approve
-        </button>
-        <button
-          type="button"
-          className="btn btn-neutral w-full"
-          onClick={() => rescanMutation.mutate()}
-          disabled={rescanMutation.isPending}
-        >
-          {rescanMutation.isPending ? (
-            <>
-              <Spinner />
-              Requesting…
-            </>
-          ) : (
-            'Re-scan this unit'
-          )}
-        </button>
-        <span id={reasonId} className="sr-only">
-          {reason}
-        </span>
-      </div>
-
-      {error !== null && <InlineError>{error}</InlineError>}
-      {notice !== null && <InlineNotice>{notice}</InlineNotice>}
     </li>
   );
 }

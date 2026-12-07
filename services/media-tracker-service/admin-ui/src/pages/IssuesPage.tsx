@@ -4,6 +4,7 @@ import { apiGet, errorMessage } from '../api';
 import { Badge } from '../components/Badge';
 import { IssueUnitCard } from '../components/IssueUnitCard';
 import { PageHeader } from '../components/PageHeader';
+import { RescanLibraryButton } from '../components/RescanLibraryButton';
 import { ScanIssueCard } from '../components/ScanIssueCard';
 import { EmptyState, ErrorState, LoadingState } from '../components/State';
 import { formatNumber } from '../lib/format';
@@ -29,11 +30,12 @@ export function IssuesPage() {
     <>
       <PageHeader
         title="Issues"
-        description="Conflicted or incomplete units and scanner findings. Fix the files, then re-scan the unit."
+        description="Conflicted or incomplete units and scanner findings. Fix the files, then rescan the library."
       >
         <Badge tone={totalIssues > 0 ? 'warning' : 'neutral'}>
           {data === undefined ? 'Scan status' : `${formatNumber(totalIssues)} open`}
         </Badge>
+        <RescanLibraryButton />
       </PageHeader>
 
       {query.isPending ? (

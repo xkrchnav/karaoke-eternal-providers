@@ -94,8 +94,10 @@ export interface CurationPage {
   total: number;
 }
 
+export type FileRole = 'single' | 'audio' | 'sidecar';
+
 export interface AppliedRename {
-  role: 'single' | 'audio' | 'sidecar';
+  role: FileRole;
   oldRelPath: string;
   newRelPath: string;
 }
@@ -103,6 +105,28 @@ export interface AppliedRename {
 export interface ApproveResult {
   item: CurationItem;
   renamed: AppliedRename[];
+}
+
+/** One file of a rename preview: what it is called now and what approval would call it. */
+export interface RenamePreviewFile {
+  role: FileRole;
+  currentFilename: string;
+  newFilename: string;
+  /** True when the curated name equals the current name (nothing to rename). */
+  unchanged: boolean;
+}
+
+/**
+ * `GET /preview/:queueId`: the exact names an approval with this artist/title
+ * would write. Nothing is reserved; the approval re-checks collisions.
+ */
+export interface RenamePreview {
+  /** Artist spelling the approval would use (an existing known-artist spelling wins). */
+  artist: string;
+  title: string;
+  baseName: string;
+  /** Primary file first, then the sidecar of a pair. */
+  files: RenamePreviewFile[];
 }
 
 export interface IssuesResponse {
@@ -137,10 +161,41 @@ export interface Settings {
   artistSuggestMinChars: number;
 }
 
-export interface RescanResponse {
-  started: true;
-  reason: null;
-  trackedMediaId: number;
+export interface ScanRunRecord {
+  id: number;
+  startedAt: string;
+  finishedAt: string;
+  unitsSeen: number;
+  filesSeen: number;
+  newUnits: number;
+  renamesDetected: number;
+  conflicts: number;
+  incompletes: number;
+  error: string | null;
+}
+
+/** `GET /status`: scan state for the library rescan control. */
+export interface ServiceStatus {
+  ready: boolean;
+  scanning: boolean;
+  /** The most recent finished scan; null until the first scan has finished. */
+  lastScan: ScanRunRecord | null;
+  trackedUnits: number;
+  pendingCuration: number;
+  knownArtists: number;
+  autoApproveKnownArtists: boolean;
+  adminConfigured: boolean;
+  mediaRoot: string;
+  trackerDbPath: string;
+}
+
+/**
+ * `POST /rescan`: 202 when a full library scan started. A running scan answers
+ * 409 with `reason: 'already-running'`, which `apiPost` raises as an `ApiError`.
+ */
+export interface RescanTriggerResult {
+  started: boolean;
+  reason: 'already-running' | null;
 }
 
 export interface OkResponse {

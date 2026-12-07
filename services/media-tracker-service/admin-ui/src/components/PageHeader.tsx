@@ -19,7 +19,9 @@ export function PageHeader({
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">{description}</p>
         )}
       </div>
-      {children !== undefined && <div className="flex flex-wrap items-center gap-2">{children}</div>}
+      {children !== undefined && (
+        <div className="flex flex-wrap items-center gap-2 sm:shrink-0">{children}</div>
+      )}
     </div>
   );
 }
