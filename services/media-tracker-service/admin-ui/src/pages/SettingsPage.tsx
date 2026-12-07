@@ -243,15 +243,16 @@ export function SettingsPage() {
               </h2>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
                 The artist field on the review card suggests artists you already approved. Matching
-                ignores case, accents and leading articles, and names starting with the typed text are
-                listed first.
+                ignores case, accents and leading articles, and ranks names by the longest stretch of
+                text they share with what you type.
               </p>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-                After{' '}
+                A name is suggested once that shared stretch reaches{' '}
                 <strong className="font-semibold text-slate-900 dark:text-slate-100">
                   {formatNumber(settings.artistSuggestMinChars)}
                 </strong>{' '}
-                typed characters, names that merely contain them are suggested too.{' '}
+                characters, with longer matches first. Shorter input only matches names that start
+                with it.{' '}
                 <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-xs text-slate-700 dark:bg-slate-800 dark:text-slate-300">
                   ARTIST_SUGGEST_MIN_CHARS
                 </code>{' '}

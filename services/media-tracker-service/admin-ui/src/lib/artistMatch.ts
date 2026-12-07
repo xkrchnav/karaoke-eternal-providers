@@ -1,59 +1,94 @@
 /**
  * Matching rules for the approval autocomplete.
  *
- * The combobox only offers known artists, so the ranking is deliberately
- * simple and predictable:
+ * The combobox only offers known artists, so the ranking has to stay both small
+ * and predictable. It is based on the longest contiguous substring the query
+ * and an artist share after `normalizeArtistKey` folds case, diacritics, `&`
+ * and leading/trailing articles:
  *
- * 1. names that start with the query (plain "starts with" behavior);
- * 2. names that contain the query, once the query is at least
- *    `ARTIST_SUGGEST_MIN_CHARS` long;
- * 3. names contained in the query, for the pre-filled full artist name from a
- *    filename (for example typing "The Beatles - Live" still finds "Beatles").
+ * 1. an artist is offered when that shared substring is at least `minChars`
+ *    long, which is what makes "karaoke Nohavica" find "Jaromír Nohavica";
+ * 2. longer shared substrings rank first, so a query that names an artist
+ *    completely beats one that only matches a common word;
+ * 3. tied artists are ordered by name (alphabetically, case-insensitive).
  *
- * Comparisons use `normalizeArtistKey`, which folds case, diacritics, `&` and
- * leading/trailing articles, so the match is case- and culture-insensitive.
+ * A query shorter than `minChars` stays prefix-only: a three-character
+ * substring is a weak signal, and ranking by its length would otherwise hide
+ * the artists whose names actually start with what the admin typed.
  */
 
 import { normalizeArtistKey } from './artistKey.js';
 import type { ArtistKeyEntry } from './artistKey.js';
 
 /**
+ * Length of the longest contiguous substring common to `left` and `right`.
+ *
+ * Dynamic programming over two rows: O(|left|·|right|) time and O(min) extra
+ * space, which keeps a few hundred artist names cheap to rank while typing.
+ */
+export function longestCommonSubstringLength(left: string, right: string): number {
+  if (left.length === 0 || right.length === 0) return 0;
+
+  // Row over the longer string and keep one cell per character of the shorter
+  // one, so the rolling rows are as small as possible.
+  const [longer, shorter] = left.length >= right.length ? [left, right] : [right, left];
+  let previous = new Array<number>(shorter.length + 1).fill(0);
+  let current = new Array<number>(shorter.length + 1).fill(0);
+  let longest = 0;
+
+  for (let row = 1; row <= longer.length; row += 1) {
+    for (let column = 1; column <= shorter.length; column += 1) {
+      if (longer[row - 1] !== shorter[column - 1]) {
+        current[column] = 0;
+        continue;
+      }
+      const length = (previous[column - 1] ?? 0) + 1;
+      current[column] = length;
+      if (length > longest) longest = length;
+    }
+    [previous, current] = [current, previous];
+  }
+
+  return longest;
+}
+
+/**
  * Filters and ranks `suggestions` for `query`.
  *
  * An empty (or whitespace-only) query returns every suggestion unchanged; the
- * server already sorts them alphabetically. Suggestions are never repeated, and
- * their relative order inside each match bucket is preserved.
+ * server already sorts them alphabetically. Otherwise artists sharing a
+ * substring of at least `minChars` characters are returned, longest shared
+ * substring first and name second. Queries shorter than `minChars` only match
+ * names starting with them, in their existing order. The input is never
+ * mutated and no suggestion is returned twice.
  */
 export function matchArtistSuggestions<T extends ArtistKeyEntry>(
   suggestions: readonly T[],
   query: string,
   minChars: number,
 ): T[] {
-  const normalizedQuery = normalizeArtistKey(query.trim());
+  const normalizedQuery = normalizeArtistKey(query);
+  const threshold = Math.max(1, Math.floor(minChars));
   if (normalizedQuery === '') return [...suggestions];
 
-  const threshold = Math.max(1, Math.floor(minChars));
-  const allowPartial = normalizedQuery.length >= threshold;
-
-  const prefixes: T[] = [];
-  const contains: T[] = [];
-  const contained: T[] = [];
-
-  for (const suggestion of suggestions) {
-    if (suggestion.key.startsWith(normalizedQuery)) {
-      prefixes.push(suggestion);
-      continue;
-    }
-    if (!allowPartial) continue;
-
-    if (suggestion.key.includes(normalizedQuery)) {
-      contains.push(suggestion);
-      continue;
-    }
-    if (suggestion.key.length >= threshold && normalizedQuery.includes(suggestion.key)) {
-      contained.push(suggestion);
-    }
+  // Short input keeps the prefix behavior: with a one- or two-character
+  // substring almost every known artist would qualify.
+  if (normalizedQuery.length < threshold) {
+    return suggestions.filter((suggestion) => suggestion.key.startsWith(normalizedQuery));
   }
 
-  return [...prefixes, ...contains, ...contained];
+  const candidates: Array<{ suggestion: T; length: number }> = [];
+  for (const suggestion of suggestions) {
+    const length = longestCommonSubstringLength(normalizedQuery, suggestion.key);
+    if (length >= threshold) candidates.push({ suggestion, length });
+  }
+
+  candidates.sort((left, right) => {
+    if (left.length !== right.length) return right.length - left.length;
+    return left.suggestion.name.localeCompare(right.suggestion.name, undefined, {
+      sensitivity: 'base',
+    });
+  });
+
+  return candidates.map((candidate) => candidate.suggestion);
 }

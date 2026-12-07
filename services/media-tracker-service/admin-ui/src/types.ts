@@ -83,7 +83,7 @@ export interface ArtistSuggestion {
 
 export interface ArtistSuggestionsResponse {
   artists: ArtistSuggestion[];
-  /** Minimum query length before mid-name matches are shown. */
+  /** Shortest shared substring that suggests an artist; shorter queries match prefixes only. */
   minChars: number;
 }
 
@@ -157,7 +157,7 @@ export interface Settings {
   autoApproveBlocklist: string[];
   filenameForbiddenChars: string;
   filenameMaxLength: number;
-  /** Minimum typed length before the artist autocomplete matches mid-name. */
+  /** Shortest shared substring that suggests an artist in the autocomplete. */
   artistSuggestMinChars: number;
 }
 

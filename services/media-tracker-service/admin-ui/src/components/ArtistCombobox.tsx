@@ -10,7 +10,7 @@ export interface ArtistComboboxProps {
   value: string;
   onChange: (value: string) => void;
   suggestions: readonly ArtistSuggestion[];
-  /** `ARTIST_SUGGEST_MIN_CHARS`: typed length that enables mid-name matches. */
+  /** `ARTIST_SUGGEST_MIN_CHARS`: shortest shared substring that suggests a name. */
   minChars?: number;
   disabled?: boolean;
   placeholder?: string;
@@ -21,10 +21,11 @@ export interface ArtistComboboxProps {
  *
  * The input stays a normal text field (manual entry is always allowed); focusing
  * it opens an alphabetical list of the artists the tracker already knows, and
- * typing filters that list. Matching is case- and culture-insensitive: names
- * starting with the typed text come first, then (once the query reaches
- * `minChars` characters) names containing it, then names it contains, which is
- * what makes a pre-filled full artist name useful.
+ * typing filters that list. Matching is case- and culture-insensitive and ranks
+ * by the longest contiguous substring the query shares with a known name, so
+ * both a mid-name word ("karaoke Nohavica") and a pre-filled full artist name
+ * still find the canonical spelling. Queries shorter than `minChars` only match
+ * names starting with them.
  *
  * Keyboard and touch both work: arrows move, Enter selects, Escape closes, and
  * tapping an option fills the canonical spelling. A small "×" button clears the
