@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiDelete, apiGet, errorMessage } from '../api';
@@ -21,6 +21,10 @@ export function SettingsPage() {
   const queryClient = useQueryClient();
   const [pendingDelete, setPendingDelete] = useState<KnownArtist | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const cancelDeleteRef = useRef<HTMLButtonElement>(null);
+  const knownArtistsHeadingRef = useRef<HTMLHeadingElement>(null);
+  // Set by a successful delete until the refetched list no longer shows that artist.
+  const removedArtistIdRef = useRef<number | null>(null);
 
   const settingsQuery = useQuery({
     queryKey: queryKeys.settings,
@@ -36,13 +40,28 @@ export function SettingsPage() {
   const deleteMutation = useMutation({
     mutationFn: (id: number) => apiDelete<OkResponse>(`/known-artists/${id}`),
     onMutate: () => setDeleteError(null),
-    onSuccess: () => {
+    onSuccess: (_result, id) => {
+      removedArtistIdRef.current = id;
       setPendingDelete(null);
       void queryClient.invalidateQueries({ queryKey: queryKeys.knownArtists });
       void queryClient.invalidateQueries({ queryKey: queryKeys.artistSuggestions });
     },
     onError: (error) => setDeleteError(errorMessage(error)),
   });
+
+  // Closing the dialog returns focus to the row's Delete button, which leaves
+  // the document with the refetched list. Continue from the section heading
+  // then, unless the admin has already moved focus somewhere else.
+  useEffect(() => {
+    const removedId = removedArtistIdRef.current;
+    const data = artistsQuery.data;
+    if (removedId === null || data === undefined) return;
+    if (data.artists.some((artist) => artist.id === removedId)) return;
+
+    removedArtistIdRef.current = null;
+    const active = document.activeElement;
+    if (active === null || active === document.body) knownArtistsHeadingRef.current?.focus();
+  }, [artistsQuery.data]);
 
   const closeModal = (): void => {
     if (deleteMutation.isPending) return;
@@ -245,7 +264,9 @@ export function SettingsPage() {
             <div>
               <h2
                 id="known-artists-heading"
-                className="text-base font-semibold text-slate-900 dark:text-slate-100"
+                ref={knownArtistsHeadingRef}
+                tabIndex={-1}
+                className="rounded text-base font-semibold text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:text-slate-100"
               >
                 Known artists
               </h2>
@@ -299,9 +320,12 @@ export function SettingsPage() {
         title="Remove known artist?"
         onClose={closeModal}
         busy={deleteMutation.isPending}
+        initialFocusRef={cancelDeleteRef}
+        returnFocusRef={knownArtistsHeadingRef}
         footer={
           <>
             <button
+              ref={cancelDeleteRef}
               type="button"
               className="btn btn-neutral w-full sm:w-auto"
               onClick={closeModal}
