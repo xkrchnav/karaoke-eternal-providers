@@ -127,16 +127,22 @@ function emptyLookupResult(): LookupResult {
 }
 
 /** A scanned unit that shares a file with tracked media it cannot safely continue as. */
-function sharedContentIssue(unit: ScannedUnit, trackedIds: readonly number[]): ScannedIssue {
+function sharedContentIssue(
+  unit: ScannedUnit,
+  trackedIds: readonly number[],
+  scannedPeers: readonly string[] = [],
+): ScannedIssue {
   const primary = unit.primaryFile;
+  const others: string[] = [];
+  if (scannedPeers.length > 0) others.push(scannedPeers.join(', '));
+  if (trackedIds.length > 0) others.push(`tracked media ${trackedIds.map((id) => `#${id}`).join(', ')}`);
+  const overlap = others.length > 0 ? `shares an identical file with ${others.join(' and ')}` : 'has two identical files';
   return {
     kind: 'conflict',
     dirRelPath: relativeDirName(primary.relPath),
     baseName: splitFilename(primary.filename).baseName.toLowerCase(),
     files: unit.files.map(({ role, file }) => ({ role, file })),
-    detail:
-      `shares an identical file with tracked media ${trackedIds.map((id) => `#${id}`).join(', ')}; ` +
-      'keep one copy or replace the shared file, then rescan',
+    detail: `${overlap}; keep one copy or replace the shared file, then rescan`,
   };
 }
 
@@ -433,6 +439,33 @@ export class TrackerService implements MediaTrackerService {
       for (const id of trackedIds) componentClaims.set(id, (componentClaims.get(id) ?? 0) + 1);
     }
 
+    // Tracked files are unique by content, so units of this scan that share a
+    // byte-identical file (a copied `.cdg`, say) cannot all be tracked. Apart from
+    // a unit that continues tracked media as a whole, they are reported as a
+    // conflict instead of being inserted or continued.
+    const unitsByFileHash = new Map<string, ScannedUnit[]>();
+    for (const unit of outcome.units) {
+      for (const { file } of unit.files) {
+        const owners = unitsByFileHash.get(file.fingerprint.fileHash);
+        if (owners === undefined) unitsByFileHash.set(file.fingerprint.fileHash, [unit]);
+        else owners.push(unit);
+      }
+    }
+    const sharedInScan = (unit: ScannedUnit): ScannedUnit[] | null => {
+      const peers = new Set<ScannedUnit>();
+      let shared = false;
+      for (const { file } of unit.files) {
+        const owners = unitsByFileHash.get(file.fingerprint.fileHash) ?? [];
+        if (owners.length < 2) continue;
+        shared = true;
+        for (const owner of owners) {
+          // Whole matches are tracked media and are named by their id instead.
+          if (owner !== unit && !wholeMatches.has(owner)) peers.add(owner);
+        }
+      }
+      return shared ? [...peers] : null;
+    };
+
     const issues: ScannedIssue[] = [...outcome.issues];
 
     for (const unit of outcome.units) {
@@ -440,11 +473,20 @@ export class TrackerService implements MediaTrackerService {
         const whole = wholeMatches.get(unit);
         const sharedWith = componentMatches.get(unit) ?? [];
         const [onlyCandidate] = sharedWith;
+        const scanPeers = whole === undefined ? sharedInScan(unit) : null;
 
         if (duplicateFingerprints.has(unit.unitFingerprint)) {
           this.processDuplicateUnit(unit, this.findExistingUnit(unit), counters, seen, now);
         } else if (whole !== undefined) {
           await this.processExistingUnit(unit, whole, counters, seen, now);
+        } else if (scanPeers !== null) {
+          const peerPaths = scanPeers.map((peer) => peer.primaryFile.relPath);
+          issues.push(sharedContentIssue(unit, sharedWith, peerPaths));
+          this.logger.warn('media shares a file with other media; reported as a conflict', {
+            relPath: unit.primaryFile.relPath,
+            sharedWith: peerPaths,
+            trackedMediaIds: sharedWith,
+          });
         } else if (onlyCandidate === undefined) {
           await this.insertScannedUnit(unit, counters, seen);
         } else if (

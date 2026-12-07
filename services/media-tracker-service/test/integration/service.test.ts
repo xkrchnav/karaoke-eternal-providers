@@ -368,6 +368,34 @@ test('different media that shares one file with an approved pair does not inheri
   assert.equal(h.repository.getCurationItem(item.queueId)?.status, 'approved');
 });
 
+test('new media that shares a file within one scan is a conflict, not a failed scan', async (t) => {
+  const h = await setup();
+  t.after(() => h.cleanup());
+
+  await writeMediaFile(h.mediaRoot, 'Song.mp3', 'audio of the original');
+  await writeMediaFile(h.mediaRoot, 'Song.cdg', 'shared lyrics');
+  await writeMediaFile(h.mediaRoot, 'Song (remaster).mp3', 'audio of the remaster');
+  await writeMediaFile(h.mediaRoot, 'Song (remaster).cdg', 'shared lyrics');
+
+  const result = await h.service.runScan();
+  assert.equal(result?.error, null);
+  assert.equal(h.repository.listUnits().length, 0, 'neither pair is tracked, so neither can be renamed');
+  assert.equal(h.curation.listQueue({}).total, 0);
+
+  const conflicts = h.service.listConflicts().issues;
+  assert.equal(conflicts.length, 2);
+  const details = conflicts.map((issue) => issue.detail ?? '').sort();
+  assert.match(details[0] ?? '', /identical file with Song \(remaster\)\.mp3;/);
+  assert.match(details[1] ?? '', /identical file with Song\.mp3;/);
+
+  // Replacing the copied sidecar resolves it: both pairs are tracked and queued.
+  await writeMediaFile(h.mediaRoot, 'Song (remaster).cdg', 'remastered lyrics');
+  await scan(h);
+  assert.equal(h.repository.listUnits().length, 2);
+  assert.equal(h.service.listConflicts().issues.length, 0);
+  assert.equal(h.curation.listQueue({}).total, 2);
+});
+
 test('a pair whose sidecar changed keeps its identity but goes back to the queue', async (t) => {
   const h = await setup();
   t.after(() => h.cleanup());
