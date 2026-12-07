@@ -2,17 +2,17 @@
  * Matching rules for the approval autocomplete.
  *
  * The combobox only offers known artists, so the ranking has to stay both small
- * and predictable. It is based on the longest contiguous substring the query
- * and an artist share after `normalizeArtistKey` folds case, diacritics, `&`
- * and leading/trailing articles:
+ * and predictable. Names and queries are compared after `normalizeArtistKey`
+ * folds case, diacritics, `&` and leading/trailing articles:
  *
- * 1. an artist is offered when that shared substring is at least `minChars`
- *    long, which is what makes "karaoke Nohavica" find "Jaromír Nohavica";
- * 2. longer shared substrings rank first, so a query that names an artist
- *    completely beats one that only matches a common word;
- * 3. a name that normalizes to the query itself wins a tie, so typing a known
- *    name puts that exact artist first;
- * 4. the remaining ties are ordered by name (alphabetically, case-insensitive).
+ * 1. an artist whose whole name appears in the query is a **complete** match and
+ *    ranks above partial ones, the longest complete name first — typing
+ *    "Nohavica karaoke" offers "Nohavica" before "Jaromír Nohavica", whose full
+ *    name is not in the query;
+ * 2. every other artist is offered when the longest contiguous substring it
+ *    shares with the query is at least `minChars` long, longer substrings first,
+ *    which is what makes "karaoke Nohavica" find "Jaromír Nohavica";
+ * 3. remaining ties are ordered by name (alphabetically, case-insensitive).
  *
  * A query shorter than `minChars` stays prefix-only: a three-character
  * substring is a weak signal, and ranking by its length would otherwise hide
@@ -21,6 +21,15 @@
 
 import { normalizeArtistKey } from './artistKey.js';
 import type { ArtistKeyEntry } from './artistKey.js';
+
+/**
+ * True when every word of `key` appears in `query` as a whole sequence bounded
+ * by spaces, not as part of a longer word. Both sides are already normalized, so
+ * padding with spaces is enough.
+ */
+function containsWholeKey(query: string, key: string): boolean {
+  return ` ${query} `.includes(` ${key} `);
+}
 
 /**
  * Length of the longest contiguous substring common to `left` and `right`.
@@ -58,12 +67,12 @@ export function longestCommonSubstringLength(left: string, right: string): numbe
  * Filters and ranks `suggestions` for `query`.
  *
  * An empty (or whitespace-only) query returns every suggestion unchanged; the
- * server already sorts them alphabetically. Otherwise artists sharing a
- * substring of at least `minChars` characters are returned, longest shared
- * substring first, then an exact normalized match, then by name. Queries
- * shorter than `minChars` only match names starting with them, in their
- * existing order. The input is never mutated and no suggestion is returned
- * twice.
+ * server already sorts them alphabetically. Otherwise complete matches come
+ * first (the whole artist name appears in the query, longest name first),
+ * followed by partial matches ordered by their longest shared substring. Ties
+ * fall back to the display name. Queries shorter than `minChars` only match
+ * names starting with them, in their existing order. The input is never
+ * mutated and no suggestion is returned twice.
  */
 export function matchArtistSuggestions<T extends ArtistKeyEntry>(
   suggestions: readonly T[],
@@ -80,20 +89,22 @@ export function matchArtistSuggestions<T extends ArtistKeyEntry>(
     return suggestions.filter((suggestion) => suggestion.key.startsWith(normalizedQuery));
   }
 
-  const candidates: Array<{ suggestion: T; length: number }> = [];
+  const candidates: Array<{ suggestion: T; length: number; complete: boolean }> = [];
   for (const suggestion of suggestions) {
     const length = longestCommonSubstringLength(normalizedQuery, suggestion.key);
-    if (length >= threshold) candidates.push({ suggestion, length });
+    if (length < threshold) continue;
+    candidates.push({
+      suggestion,
+      length,
+      complete: containsWholeKey(normalizedQuery, suggestion.key),
+    });
   }
 
   candidates.sort((left, right) => {
+    // A complete name is a stronger signal than any shared fragment, so it wins
+    // even against a longer partial match.
+    if (left.complete !== right.complete) return left.complete ? -1 : 1;
     if (left.length !== right.length) return right.length - left.length;
-
-    // Typing a known name should offer that exact artist before longer names
-    // that merely contain it ("Nohavica" before "Jaromír Nohavica").
-    const leftExact = left.suggestion.key === normalizedQuery;
-    const rightExact = right.suggestion.key === normalizedQuery;
-    if (leftExact !== rightExact) return leftExact ? -1 : 1;
 
     return left.suggestion.name.localeCompare(right.suggestion.name, undefined, {
       sensitivity: 'base',

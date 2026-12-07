@@ -243,8 +243,8 @@ export function SettingsPage() {
               </h2>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
                 The artist field on the review card suggests artists you already approved. Matching
-                ignores case, accents and leading articles, and ranks names by the longest stretch of
-                text they share with what you type.
+                ignores case, accents and leading articles: a name that appears in the field in full
+                comes first, then the names sharing the longest stretch of text with it.
               </p>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
                 A name is suggested once that shared stretch reaches{' '}

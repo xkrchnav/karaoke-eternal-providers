@@ -140,7 +140,7 @@ Everything is optional; [`.env.example`](./.env.example) documents every value.
 | `AUTO_APPROVE_KNOWN_ARTISTS` | `true` | Auto-approve new files whose parsed artist was approved before. |
 | `AUTO_APPROVE_BLOCKLIST` | `unknown,various,various artists` | Artists that never auto-approve. |
 | `FILENAME_MAX_LENGTH` | `180` | Maximum UTF-8 bytes of the curated base name. |
-| `ARTIST_SUGGEST_MIN_CHARS` | `3` | Shortest shared substring that suggests a known artist; longer matches rank first and shorter input only matches names starting with it. |
+| `ARTIST_SUGGEST_MIN_CHARS` | `3` | Shortest shared substring that suggests a known artist; a complete name in the field ranks first, then longer substrings, and shorter input only matches names starting with it. |
 | `SCAN_INTERVAL_MS` | `300000` | Tracker library scan interval (5 min). |
 | `ARCHIVE_URLS` | `https://archive.org/download/ModernRockPopKaraokeCollection1630` | Comma- or newline-separated archive.org collections. |
 | `CATALOG_TTL_MS` | `21600000` | How often the archive.org index is refreshed (6 h). |

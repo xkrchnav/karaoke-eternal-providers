@@ -22,12 +22,12 @@ export interface ArtistComboboxProps {
  * The input stays a normal text field (manual entry is always allowed); focusing
  * it opens the list of artists the tracker already knows. An empty field lists
  * every artist alphabetically; a pre-filled or typed value ranks the matching
- * artists by the longest contiguous substring they share with it, so both a
- * mid-name word ("karaoke Nohavica") and a parsed artist that still carries the
- * title ("Jaroslav Nosek-Světové Vánoce") put the canonical spelling first.
- * Matching is case- and culture-insensitive, and queries shorter than `minChars`
- * only match names starting with them. Clearing the field brings the full list
- * back.
+ * artists, putting a name that appears in the value in full first and then the
+ * longest shared substring, so both "Nohavica karaoke" and a parsed artist that
+ * still carries the title ("Jaroslav Nosek-Světové Vánoce") put the canonical
+ * spelling first. Matching is case- and culture-insensitive, and queries shorter
+ * than `minChars` only match names starting with them. Clearing the field brings
+ * the full list back.
  *
  * Keyboard and touch both work: arrows move, Enter selects, Escape closes, and
  * tapping an option fills the canonical spelling. A small "×" button clears the

@@ -157,12 +157,13 @@ so are the curation decisions and the known artists.
    and moves the card out of the queue; the queue offers **Undo** right after a skip, and the
    **Skipped** page lists skipped items so any of them can go back to the queue.
    The artist field is an autocomplete over the artists the tracker already knows (approved before,
-   the same list used for auto-approval). Matching is case- and accent-insensitive and ranks by the
-   longest contiguous substring the typed text shares with a known name: an artist is listed once
-   that substring reaches `ARTIST_SUGGEST_MIN_CHARS` (default 3) characters, and longer matches come
-   first, so "karaoke Nohavica" and a pre-filled full artist name from a filename both find the
-   canonical spelling. Shorter input only matches names starting with it, and an exact known artist
-   wins a tie. The list is ranked the same way for the artist the card pre-fills from the filename;
+   the same list used for auto-approval). Matching is case- and accent-insensitive: an artist whose
+   whole name appears in the field is a complete match and is listed first, the longest complete name
+   first; other artists follow when the longest contiguous substring they share with the value
+   reaches `ARTIST_SUGGEST_MIN_CHARS` (default 3) characters, longer substrings first. So
+   "Nohavica karaoke" offers "Nohavica" before "Jaromír Nohavica", and a pre-filled full artist name
+   from a filename still finds the canonical spelling. Shorter input only matches names starting with
+   it. The list is ranked the same way for the artist the card pre-fills from the filename, and
    clearing the field lists every known artist. A small **×** clears either
    field, and the double-arrow button swaps artist and title for downloads whose filename order is
    reversed. A spelling that normalizes to an existing artist is reused automatically, and a likely

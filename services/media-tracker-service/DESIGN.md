@@ -292,19 +292,21 @@ filter in the SPA; it grows only when an approval adds an artist.
 
 The SPA renders that list as an accessible combobox. Focusing it opens the list for the value it
 already holds: an empty field lists every artist alphabetically, while a parsed (pre-filled) or typed
-value ranks the matches with case- and diacritic-insensitive substring scoring. Every candidate
-scores the length of the longest contiguous substring it shares with the normalized query:
+value ranks the matches with case- and diacritic-insensitive scoring:
 
-1. artists sharing at least `minChars` characters are listed, longest shared substring first;
-2. an exact normalized match wins a tie, so typing a known name puts it first;
-3. the remaining ties are ordered by display name, so the input list is never mutated or duplicated;
-4. a query shorter than `minChars` still matches names starting with it, because a one- or
+1. an artist whose whole normalized name appears in the value is a complete match and ranks above
+   partial ones, the longest complete name first, so "Nohavica karaoke" offers "Nohavica" before
+   "Jaromír Nohavica";
+2. other artists are listed when their longest contiguous substring with the value reaches `minChars`,
+   longer substrings first;
+3. remaining ties are ordered by display name, so the input list is never mutated or duplicated;
+4. a value shorter than `minChars` still matches names starting with it, because a one- or
    two-character substring would match almost every artist.
 
-That single rule subsumes the earlier prefix/contains/contained buckets: a mid-name word
+Complete names subsume the earlier prefix/contains/contained buckets: a mid-name word
 ("karaoke Nohavica") and a pre-filled full artist name (a filename parsed as `The Beatles - Live`)
-both find the canonical spelling, while a query naming the artist completely outranks one that only
-shares a common word.
+both find the canonical spelling, while the artist named in full outranks one that only shares a
+fragment.
 
 Keyboard and touch selection fills the canonical spelling. The card also offers a small **×** in both
 fields and a double-arrow button that swaps artist and title, for downloads saved in the opposite
