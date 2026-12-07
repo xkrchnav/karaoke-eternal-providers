@@ -26,6 +26,8 @@ class FakeFileSystem implements RenameFileSystem {
   readonly entries = new Map<string, number>();
   readonly inodes = new Map<number, string>();
   linkSupported = true;
+  /** Like CIFS with `noserverino`: every name reports its own inode number. */
+  perNameInodes = false;
   failOn: { operation: Operation; call: number } | null = null;
   #nextInode = 1;
   readonly #calls: Record<Operation, number> = { link: 0, rename: 0, unlink: 0 };
@@ -83,9 +85,10 @@ class FakeFileSystem implements RenameFileSystem {
   async lstat(filePath: string): Promise<RenameStats> {
     const inode = this.#inode(filePath);
     const content = this.inodes.get(inode) ?? '';
+    const reported = this.perNameInodes ? BigInt(inode) * 1_000_003n + BigInt(filePath.length) : BigInt(inode);
     return {
       dev: 1n,
-      ino: BigInt(inode),
+      ino: reported,
       size: BigInt(content.length),
       isFile: () => true,
       isSymbolicLink: () => false,
@@ -258,6 +261,26 @@ test('rollback leaves a replaced file and a reused old name alone', async () => 
   assert.equal(fs.content('/m/new.cdg'), 'cdg');
   assert.equal(fs.content('/m/new.mp3'), 'other audio');
   assert.equal(fs.entries.has('/m/a.mp3'), false);
+});
+
+test('a filesystem that numbers every link separately still renames and rolls back', async () => {
+  const fs = new FakeFileSystem({ '/m/artist - song.cdg': 'cdg', '/m/artist - song.mp3': 'mp3' });
+  fs.perNameInodes = true;
+
+  const performed = await executeRenames(
+    fs,
+    [
+      operation('sidecar', '/m/artist - song.cdg', '/m/Artist - Song.cdg', true),
+      operation('audio', '/m/artist - song.mp3', '/m/Artist - Song.mp3', true),
+    ],
+    (op) => `/m/.tmp-${op.role}`,
+  );
+  assert.equal(fs.content('/m/Artist - Song.cdg'), 'cdg');
+  assert.equal(fs.content('/m/Artist - Song.mp3'), 'mp3');
+
+  assert.deepEqual(await rollbackRenames(fs, performed), []);
+  assert.equal(fs.content('/m/artist - song.cdg'), 'cdg');
+  assert.equal(fs.content('/m/artist - song.mp3'), 'mp3');
 });
 
 test('no-op rename operations are skipped', async () => {

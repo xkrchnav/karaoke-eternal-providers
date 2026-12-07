@@ -155,7 +155,8 @@ async function lstatOrNull(fileSystem: RenameFileSystem, filePath: string): Prom
 
 /**
  * Moves one regular file to a new name without replacing anything that already
- * uses that name. Returns the identity of the moved file.
+ * uses that name. Returns the identity of the moved file as its new name
+ * reports it.
  */
 export async function moveNoReplace(
   fileSystem: RenameFileSystem,
@@ -182,17 +183,12 @@ export async function moveNoReplace(
     return withFallbackLock(async () => {
       if ((await lstatOrNull(fileSystem, toAbs)) !== null) throw new RenameTargetExistsError(toAbs);
       await fileSystem.rename(fromAbs, toAbs);
-      return identity;
+      return identityAt(fileSystem, toAbs, identity);
     });
   }
 
-  // The new name exists only because this call created it; undo it on any doubt.
-  const linked = await lstatOrNull(fileSystem, toAbs);
-  if (linked === null || !sameIdentity(linked, identity)) {
-    if (linked !== null) await fileSystem.unlink(toAbs).catch(() => undefined);
-    throw new Error(`the file was replaced on disk: ${path.basename(fromAbs)}`);
-  }
-
+  // The new name exists only because this call created it, so it may be removed
+  // again if the old name turns out to hold a different file by now.
   try {
     const current = await fileSystem.lstat(fromAbs, { bigint: true });
     if (!sameIdentity(current, identity)) throw new Error(`the file was replaced on disk: ${path.basename(fromAbs)}`);
@@ -201,7 +197,17 @@ export async function moveNoReplace(
     await fileSystem.unlink(toAbs).catch(() => undefined);
     throw error;
   }
-  return identity;
+  return identityAt(fileSystem, toAbs, identity);
+}
+
+/**
+ * Identity as reported at `filePath` after a move. Some network filesystems
+ * number every link separately, so later steps (the second phase, rollback)
+ * compare against what the new name reports rather than the old one.
+ */
+async function identityAt(fileSystem: RenameFileSystem, filePath: string, fallback: FileIdentity): Promise<FileIdentity> {
+  const stats = await lstatOrNull(fileSystem, filePath);
+  return stats === null ? fallback : { dev: stats.dev, ino: stats.ino };
 }
 
 /** Builds a unique temporary path next to `targetAbs` that is not a media extension. */
