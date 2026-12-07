@@ -155,6 +155,52 @@ test('a case-only approval goes through a temporary name', async (t) => {
   assert.equal(s.repository.getUnit(unit.id)?.currentRelPath, 'Artist - Song.mp3');
 });
 
+test('a case-only approval works on a share that gives every spelling its own inode', async (t) => {
+  // Emulates a case-insensitive SMB share mounted with noserverino: looking up
+  // another spelling of an existing name finds that file under a new inode number.
+  const realFs = fs;
+  const s = await setup(
+    {},
+    {
+      async lstat(filePath, options) {
+        const name = path.basename(filePath);
+        const listed = (await realFs.readdir(path.dirname(filePath)).catch(() => [] as string[])).includes(name);
+        const lowerCase = path.join(path.dirname(filePath), name.toLowerCase());
+        if (listed || lowerCase === filePath) return realFs.lstat(filePath, options);
+        const stats = await realFs.lstat(lowerCase, options);
+        return {
+          dev: stats.dev,
+          ino: stats.ino + 1n,
+          size: stats.size,
+          isFile: () => stats.isFile(),
+          isSymbolicLink: () => stats.isSymbolicLink(),
+        };
+      },
+      realpath: (filePath) => realFs.realpath(filePath),
+      rename: (oldPath, newPath) => realFs.rename(oldPath, newPath),
+      unlink: (filePath) => realFs.unlink(filePath),
+      link: (existingPath, newPath) => realFs.link(existingPath, newPath),
+    },
+  );
+  t.after(() => s.cleanup());
+
+  const { unit, trackedMediaId } = seedUnit(s.repository, {
+    mediaKind: 'pair',
+    primaryRelPath: 'artist - song.mp3',
+    primaryContent: 'audio',
+    sidecarRelPath: 'artist - song.cdg',
+    sidecarContent: 'lyrics',
+  });
+  await materializeUnit(s.mediaRoot, s.repository, trackedMediaId);
+  const queue = await s.curation.enqueueNewUnit(unit, 'artist', 'song');
+
+  await s.curation.approve(queue.queueId, { artist: 'Artist', title: 'Song' }, 'admin');
+
+  assert.deepEqual(await listNames(s.mediaRoot), ['Artist - Song.cdg', 'Artist - Song.mp3']);
+  assert.equal(await fs.readFile(path.join(s.mediaRoot, 'Artist - Song.mp3'), 'utf8'), 'audio');
+  assert.equal(s.repository.getUnit(unit.id)?.currentRelPath, 'Artist - Song.mp3');
+});
+
 test('an existing target file rejects the approval without renaming anything', async (t) => {
   const s = await setup();
   t.after(() => s.cleanup());

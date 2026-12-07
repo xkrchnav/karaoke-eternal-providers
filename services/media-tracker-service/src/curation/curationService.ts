@@ -49,7 +49,6 @@ import {
   RenameTargetExistsError,
   executeRenames,
   rollbackRenames,
-  sameIdentity,
 } from './renameExecutor.js';
 import type { FileIdentity, PerformedRename, RenameFileSystem } from './renameExecutor.js';
 
@@ -463,7 +462,7 @@ export class CurationService {
       }
 
       const identities = await this.#verifyOnDisk(unit, plan);
-      await this.#verifyCollisions(unit, plan, identities);
+      await this.#verifyCollisions(unit, plan);
 
       let performed: PerformedRename[];
       try {
@@ -606,17 +605,14 @@ export class CurationService {
   }
 
   /** Refuses a rename that would overwrite or fight another file or tracked unit. */
-  async #verifyCollisions(
-    unit: TrackedUnitRecord,
-    plan: CuratedRenamePlan,
-    identities: ReadonlyMap<FileRole, FileIdentity>,
-  ): Promise<void> {
+  async #verifyCollisions(unit: TrackedUnitRecord, plan: CuratedRenamePlan): Promise<void> {
     const units = this.#repository.listUnits();
     const targets = new Set<string>();
 
     for (const file of plan.files) {
       if (file.oldRelPath === file.newRelPath) continue;
 
+      const fromAbs = absolutePathFromRelative(this.#config.mediaRoot, file.oldRelPath);
       const toAbs = absolutePathFromRelative(this.#config.mediaRoot, file.newRelPath);
 
       if (targets.has(toAbs.toLowerCase())) {
@@ -624,12 +620,13 @@ export class CurationService {
       }
       targets.add(toAbs.toLowerCase());
 
-      // A case-only rename finds its own source on a case-insensitive
-      // filesystem; any other file under that name is a real collision.
-      const occupant = await this.#identityAt(toAbs);
-      const source = identities.get(file.role);
-      const ownSourceOnly = file.caseOnly && occupant !== null && source !== undefined && sameIdentity(occupant, source);
-      if (occupant !== null && !ownSourceOnly) {
+      // A case-only rename finds its own source under the new spelling on a
+      // case-insensitive filesystem, and shares that number every name
+      // separately (CIFS with noserverino) give that lookup another inode, so no
+      // pre-check can tell the source from a distinct file. The executor's
+      // no-replace move refuses a real occupant in its second phase and rolls back.
+      const caseOnlySelfRename = file.caseOnly && fromAbs.toLowerCase() === toAbs.toLowerCase();
+      if (!caseOnlySelfRename && (await this.#occupied(toAbs))) {
         throw conflict(`a file with the curated name already exists: ${file.newRelPath}`);
       }
 
@@ -647,12 +644,13 @@ export class CurationService {
     }
   }
 
-  async #identityAt(absPath: string): Promise<FileIdentity | null> {
+  /** True when anything (file, folder or link) uses `absPath`. */
+  async #occupied(absPath: string): Promise<boolean> {
     try {
-      const stats = await this.#fileSystem.lstat(absPath, { bigint: true });
-      return { dev: stats.dev, ino: stats.ino };
+      await this.#fileSystem.lstat(absPath, { bigint: true });
+      return true;
     } catch (error) {
-      if (isMissingFileError(error)) return null;
+      if (isMissingFileError(error)) return false;
       throw conflict(`cannot check whether the target path exists: ${path.basename(absPath)}`);
     }
   }
