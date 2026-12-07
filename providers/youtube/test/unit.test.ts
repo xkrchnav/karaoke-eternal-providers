@@ -175,6 +175,12 @@ describe('configuration', () => {
     assert.throws(() => loadConfig({ MEDIA_TRACKER_URL: 'ftp://tracker:4300' }), /MEDIA_TRACKER_URL/);
     assert.throws(() => loadConfig({ MEDIA_TRACKER_TIMEOUT_MS: '10' }), /MEDIA_TRACKER_TIMEOUT_MS/);
     assert.throws(() => loadConfig({ MEDIA_TRACKER_CACHE_TTL_MS: '0' }), /MEDIA_TRACKER_CACHE_TTL_MS/);
+    assert.throws(() => loadConfig({ MEDIA_TRACKER_TOKEN: 'has space' }), /MEDIA_TRACKER_TOKEN/);
+  });
+
+  it('reads the optional media tracker token', () => {
+    assert.equal(loadConfig({}).mediaTrackerToken, undefined);
+    assert.equal(loadConfig({ MEDIA_TRACKER_TOKEN: ' feed-token ' }).mediaTrackerToken, 'feed-token');
   });
 
   it('reads API keys from both variables and de-duplicates them', () => {

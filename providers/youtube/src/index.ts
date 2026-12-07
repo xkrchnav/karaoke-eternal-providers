@@ -47,6 +47,12 @@ async function main(): Promise<void> {
       proxy: config.proxy !== undefined,
       cookies: config.cookiesFile !== undefined,
     });
+    if (config.apiKeys.length === 0) {
+      logger.warn(
+        'API_KEY is not set: every client that can reach this port is accepted as one shared consumer ' +
+          'and can start, watch and cancel downloads. Keep the port on a trusted network or set API_KEY.',
+      );
+    }
   });
 
   server.on('error', (error) => {

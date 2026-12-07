@@ -130,6 +130,7 @@ export class SongProvider {
       options.tracker ??
       new TrackedSongsFilter({
         baseUrl: options.config.mediaTrackerUrl,
+        token: options.config.mediaTrackerToken,
         timeoutMs: options.config.mediaTrackerTimeoutMs,
         cacheTtlMs: options.config.mediaTrackerCacheTtlMs,
         logger: this.#logger,

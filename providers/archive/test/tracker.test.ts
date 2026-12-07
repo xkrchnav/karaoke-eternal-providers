@@ -69,6 +69,7 @@ function recordingLogger(): RecordingLogger {
 function createFilter(
   options: {
     baseUrl?: string;
+    token?: string;
     timeoutMs?: number;
     cacheTtlMs?: number;
     logger?: RecordingLogger;
@@ -78,6 +79,7 @@ function createFilter(
 ): TrackedSongsFilter {
   return new TrackedSongsFilter({
     baseUrl: options.baseUrl,
+    token: options.token,
     timeoutMs: options.timeoutMs ?? 1_500,
     cacheTtlMs: options.cacheTtlMs ?? 60_000,
     logger: (options.logger ?? recordingLogger()).logger,
@@ -170,6 +172,43 @@ describe('disabled tracker', () => {
     assert.deepEqual(await filter.filterResults(RESULTS, identity), RESULTS);
     assert.equal(calls, 0);
     assert.equal(logger.warnings.length, 0);
+  });
+});
+
+describe('feed token', () => {
+  const TOKEN = 'feed-token-0123456789';
+  let tracker: TrackerServer;
+
+  before(async () => {
+    tracker = await startTrackerServer((req, res) => {
+      if (req.headers.authorization === `Bearer ${TOKEN}`) {
+        sendJson(res, feed([TRACKED_UNIT]));
+        return;
+      }
+      sendJson(res, JSON.stringify({ error: 'a valid feed token is required' }), 401);
+    });
+  });
+
+  after(async () => {
+    await stopTrackerServer(tracker);
+  });
+
+  it('sends MEDIA_TRACKER_TOKEN as a bearer token', async () => {
+    const filter = createFilter({ baseUrl: tracker.base, token: TOKEN });
+    const results: SearchResult[] = [
+      { id: 'tracked', artist: 'Rick Astley', title: 'Never Gonna Give You Up', filename: 'x.mp4' },
+    ];
+    assert.deepEqual(await filter.filterResults(results, identity), []);
+  });
+
+  it('searches unfiltered when the tracker refuses the request', async () => {
+    const logger = recordingLogger();
+    const filter = createFilter({ baseUrl: tracker.base, logger });
+    const results: SearchResult[] = [
+      { id: 'tracked', artist: 'Rick Astley', title: 'Never Gonna Give You Up', filename: 'x.mp4' },
+    ];
+    assert.deepEqual(await filter.filterResults(results, identity), results);
+    assert.match(String(logger.warnings[0]?.meta?.error ?? ''), /401/);
   });
 });
 

@@ -39,6 +39,8 @@ export interface Config {
   downloadRetries: number;
   /** Optional media-tracker base URL. Empty/absent means already-downloaded filtering is off. */
   mediaTrackerUrl?: string;
+  /** Bearer token for the tracker feed (`TRACKER_FEED_TOKEN` on the tracker side). */
+  mediaTrackerToken?: string;
   /** Hard timeout for one media-tracker request. */
   mediaTrackerTimeoutMs: number;
   /** How long the tracked-songs feed is cached before it is refreshed. */
@@ -109,6 +111,15 @@ function readMediaTrackerUrl(env: Env): string | undefined {
   return raw;
 }
 
+/** Reads the optional bearer token sent to the media tracker's feed. */
+function readMediaTrackerToken(env: Env): string | undefined {
+  const token = readString(env, 'MEDIA_TRACKER_TOKEN');
+  if (token !== undefined && /\s/.test(token)) {
+    throw new Error('Invalid MEDIA_TRACKER_TOKEN: the token must not contain whitespace');
+  }
+  return token;
+}
+
 /**
  * Reads ARCHIVE_URLS (and its singular alias ARCHIVE_URL), separated by commas or newlines.
  * Each entry may be a bare identifier or an archive.org download/details/metadata URL.
@@ -170,6 +181,7 @@ export function loadConfig(env: Env = process.env): Config {
     1_000,
     24 * 3_600_000,
   );
+  const mediaTrackerToken = readMediaTrackerToken(env);
 
   const logLevelRaw = readString(env, 'LOG_LEVEL') ?? 'info';
   if (!isLogLevel(logLevelRaw)) {
@@ -200,6 +212,7 @@ export function loadConfig(env: Env = process.env): Config {
     metadataRetries,
     downloadRetries,
     ...(mediaTrackerUrl === undefined ? {} : { mediaTrackerUrl }),
+    ...(mediaTrackerToken === undefined ? {} : { mediaTrackerToken }),
     mediaTrackerTimeoutMs,
     mediaTrackerCacheTtlMs,
     logLevel: logLevelRaw,
