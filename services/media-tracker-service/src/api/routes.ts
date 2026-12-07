@@ -37,7 +37,7 @@ export class ApiError extends AppError {
 
 /** Renames report default when the client sends no `limit`. */
 export const DEFAULT_RENAME_LIMIT = 100;
-/** Upper bound for `GET /api/reports/renames?limit=`. */
+/** Upper bound for `GET /admin/api/reports/renames?limit=`. */
 export const MAX_RENAME_LIMIT = 1_000;
 /** Defensive bound for free-text query values (artist/title/filename/fingerprint). */
 const MAX_QUERY_VALUE_LENGTH = 1_024;

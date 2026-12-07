@@ -651,7 +651,7 @@ export interface ServiceStatus {
   knownArtists: number;
 }
 
-/** Result of `POST /api/rescan`. */
+/** Result of `POST /admin/api/rescan`. */
 export interface RescanTriggerResult {
   started: boolean;
   reason: 'already-running' | null;
