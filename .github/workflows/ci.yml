@@ -100,6 +100,31 @@ jobs:
           curl -fsS http://127.0.0.1:3030/api
           docker logs provider
 
+      # The image skips files that ffmpeg never links (see the Dockerfile), so prove
+      # that the tools still load and do the provider's work as the runtime user.
+      - name: Check yt-dlp and ffmpeg in the image
+        if: matrix.provider == 'youtube'
+        run: |
+          docker run --rm --entrypoint sh ${{ matrix.image }}:ci -euc '
+            yt-dlp --version
+            python3 -c "import yt_dlp_plugins.extractor.getpot_bgutil_http"
+            cd /tmp
+            ffmpeg -hide_banner -loglevel error \
+              -f lavfi -i testsrc=duration=2:size=320x240:rate=25 \
+              -f lavfi -i sine=frequency=440:duration=2 \
+              -c:v libvpx-vp9 -b:v 200k -c:a libopus -shortest -f webm source.webm
+            ffmpeg -hide_banner -loglevel error -i source.webm \
+              -c:v libx264 -pix_fmt yuv420p -c:a aac fallback.mp4
+            ffmpeg -hide_banner -loglevel error -i fallback.mp4 -c copy -movflags +faststart remuxed.mp4
+            test "$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 remuxed.mp4)" = h264
+            test "$(ffprobe -v error -select_streams a:0 -show_entries stream=codec_name -of csv=p=0 remuxed.mp4)" = aac
+          '
+
+      - name: Report the image size
+        run: |
+          size=$(docker image inspect -f '{{.Size}}' ${{ matrix.image }}:ci)
+          echo "${{ matrix.image }}: $((size / 1024 / 1024)) MiB uncompressed" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Stop the smoke-test container
         if: always()
         run: docker stop provider 2>/dev/null || true
@@ -130,6 +155,7 @@ jobs:
             -e TRACKER_DB_PATH=/tmp/media-tracker.sqlite \
             -e TRACKER_ADMIN_PASSWORD_HASH='$argon2id$v=19$m=65536,t=3,p=4$rtux5wGxsSOtSrv40vIHEA$QBIHI2m17ARYvmF8mX3R4XfgZYzBqJNXYB9m5Gkg0Rg' \
             -e TRACKER_SESSION_SECRET=ci-session-secret-ci-session-secret \
+            -e TRACKER_FEED_TOKEN=ci-feed-token-ci-feed-token \
             -e LOG_LEVEL=silent \
             -p 4300:4300 \
             karaoke-eternal-media-tracker:ci
@@ -137,13 +163,29 @@ jobs:
             if curl -fsS http://127.0.0.1:4300/health >/dev/null 2>&1; then break; fi
             sleep 2
           done
+          status() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
           curl -fsS http://127.0.0.1:4300/health
           curl -fsS http://127.0.0.1:4300/ | head -20
           # The built admin SPA is served with client-side routing fallback.
           curl -fsS http://127.0.0.1:4300/admin/ | grep -q 'id="root"'
           # The admin API exists and rejects an anonymous request.
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4300/admin/api/me)" = "401"
+          test "$(status http://127.0.0.1:4300/admin/api/me)" = "401"
+          # A wrong password is refused (argon2 loads) instead of failing with a 500.
+          test "$(status -X POST -H 'Content-Type: application/json' -H 'X-Requested-With: XMLHttpRequest' \
+            --data '{"username":"admin","password":"wrong-password"}' \
+            http://127.0.0.1:4300/admin/api/login)" = "401"
+          # The provider feed needs the bearer token.
+          test "$(status http://127.0.0.1:4300/api/tracked/original-names)" = "401"
+          curl -fsS -H 'Authorization: Bearer ci-feed-token-ci-feed-token' \
+            http://127.0.0.1:4300/api/tracked/original-names
+          # Operator routes moved to the admin API.
+          test "$(status -X POST http://127.0.0.1:4300/api/rescan)" = "410"
           docker logs media-tracker
+
+      - name: Report the image size
+        run: |
+          size=$(docker image inspect -f '{{.Size}}' karaoke-eternal-media-tracker:ci)
+          echo "karaoke-eternal-media-tracker: $((size / 1024 / 1024)) MiB uncompressed" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Stop the smoke-test container
         if: always()
