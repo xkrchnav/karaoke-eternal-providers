@@ -124,6 +124,16 @@ function readListQuery(request: Request): CurationListQuery {
   return query;
 }
 
+/** Reads a required, bounded, trimmed query parameter. */
+function readQueryString(request: Request, name: string, maxLength: number): string {
+  const raw = request.query[name];
+  if (typeof raw !== 'string') throw badRequest(`"${name}" must be a single string value`);
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) throw badRequest(`"${name}" is required`);
+  if (trimmed.length > maxLength) throw badRequest(`"${name}" must be at most ${maxLength} characters`);
+  return trimmed;
+}
+
 function readSession(res: Response): AdminSession {
   const session = res.locals['adminSession'] as AdminSession | undefined;
   if (session === undefined) throw unauthorized();
@@ -266,6 +276,20 @@ export function createAdminRoutes(options: AdminRoutesOptions): ExpressRouter {
 
   router.get('/approved', (request, response) => {
     response.status(200).json(curation.listApproved(readListQuery(request)));
+  });
+
+  router.get('/skipped', (request, response) => {
+    response.status(200).json(curation.listSkipped(readListQuery(request)));
+  });
+
+  /** The file names an approval would write; nothing is reserved or renamed. */
+  router.get('/preview/:queueId', (request, response) => {
+    const queueId = readIdParameter(request, 'queueId');
+    const preview = curation.preview(queueId, {
+      artist: readQueryString(request, 'artist', MAX_NAME_LENGTH),
+      title: readQueryString(request, 'title', MAX_NAME_LENGTH),
+    });
+    response.status(200).json(preview);
   });
 
   router.get('/issues', (_request, response) => {

@@ -37,6 +37,7 @@ import type {
   FileRole,
   IssuesResponse,
   KnownArtistRecord,
+  RenamePreview,
   TrackedStatus,
   TrackedUnitRecord,
   TrackerRepository,
@@ -75,6 +76,8 @@ export const APPROVAL_LOCK_TTL_MS = 60_000;
 const QUEUE_STATUSES: readonly CurationStatus[] = ['pending'];
 /** Statuses shown in the approved tab. */
 const APPROVED_STATUSES: readonly CurationStatus[] = ['approved', 'auto_approved'];
+/** Statuses shown in the skipped tab. */
+const SKIPPED_STATUSES: readonly CurationStatus[] = ['skipped'];
 /** Statuses that need attention in the issues tab. */
 const ISSUE_STATUSES: readonly CurationStatus[] = ['conflict', 'incomplete'];
 
@@ -295,6 +298,40 @@ export class CurationService {
     return this.#repository.listCuration(APPROVED_STATUSES, query);
   }
 
+  /** Items an admin chose to leave alone; they can be moved back to the queue. */
+  listSkipped(query: CurationListQuery): CurationPage {
+    return this.#repository.listCuration(SKIPPED_STATUSES, query);
+  }
+
+  /**
+   * The exact file names an approval with this artist/title would write right
+   * now, without touching the filesystem or reserving anything.
+   */
+  preview(queueId: number, decision: CurationDecision): RenamePreview {
+    const item = this.#requireItem(queueId);
+    const requestedArtist = decision.artist.trim();
+    const title = decision.title.trim();
+    if (requestedArtist === '' || title === '') {
+      throw new AppError(400, 'artist and title are required');
+    }
+
+    const { artist, plan } = this.#planDecision(item.unit, requestedArtist, title);
+    return {
+      artist,
+      title: plan.title,
+      baseName: plan.baseName,
+      files: plan.files
+        .map((file) => ({
+          role: file.role,
+          currentFilename: file.oldFilename,
+          newFilename: file.newFilename,
+          unchanged: file.oldRelPath === file.newRelPath,
+        }))
+        // Show the primary file first; the plan orders sidecars first for renaming.
+        .sort((left, right) => Number(left.role === 'sidecar') - Number(right.role === 'sidecar')),
+    };
+  }
+
   /** Units and scanner issues that need a human. */
   listIssues(): IssuesResponse {
     const units = ISSUE_STATUSES.flatMap((status) =>
@@ -329,6 +366,36 @@ export class CurationService {
   // Approval internals
   // -------------------------------------------------------------------------
 
+  /**
+   * Resolves the artist spelling and plans the renames for a decision.
+   *
+   * Re-uses the canonical spelling when this normalized artist was approved
+   * before, so "THE BEATLES" and "The Beatles" do not create two known-artist
+   * entries (or two different filename spellings). Typos are prevented by the
+   * admin UI's suggestion list; this is the server-side duplicate check.
+   */
+  #planDecision(
+    unit: TrackedUnitRecord,
+    requestedArtist: string,
+    title: string,
+  ): { artist: string; plan: CuratedRenamePlan } {
+    const requestedArtistKey = normalizeLookupKey(requestedArtist);
+    const knownArtist =
+      requestedArtistKey === '' ? null : this.#repository.findKnownArtistByKey(requestedArtistKey);
+    const artist = knownArtist?.displayArtist ?? requestedArtist;
+
+    try {
+      const plan = planCuratedRenames(unit, artist, title, {
+        forbiddenChars: this.#config.filenameForbiddenChars,
+        maxLength: this.#config.filenameMaxLength,
+      });
+      return { artist, plan };
+    } catch (error) {
+      if (error instanceof FilenameError) throw new AppError(400, error.message);
+      throw error;
+    }
+  }
+
   async #approveInternal(
     queueId: number,
     decision: CurationDecision,
@@ -361,31 +428,13 @@ export class CurationService {
       throw new AppError(400, 'artist and title are required');
     }
 
-    // Re-use the canonical spelling when this normalized artist was approved
-    // before, so "THE BEATLES" and "The Beatles" do not create two known-artist
-    // entries (or two different filename spellings). Typos are prevented by the
-    // admin UI's suggestion list; this is the server-side duplicate check.
-    const requestedArtistKey = normalizeLookupKey(requestedArtist);
-    const knownArtist =
-      requestedArtistKey === '' ? null : this.#repository.findKnownArtistByKey(requestedArtistKey);
-    const artist = knownArtist?.displayArtist ?? requestedArtist;
-    if (knownArtist !== null && artist !== requestedArtist) {
+    const { artist, plan } = this.#planDecision(unit, requestedArtist, title);
+    if (artist !== requestedArtist) {
       this.#logger.info('using the existing artist spelling for the approval', {
         queueId,
         requestedArtist,
         canonicalArtist: artist,
       });
-    }
-
-    let plan: CuratedRenamePlan;
-    try {
-      plan = planCuratedRenames(unit, artist, title, {
-        forbiddenChars: this.#config.filenameForbiddenChars,
-        maxLength: this.#config.filenameMaxLength,
-      });
-    } catch (error) {
-      if (error instanceof FilenameError) throw new AppError(400, error.message);
-      throw error;
     }
 
     const holder = `${reviewer}:${queueId}:${randomUUID()}`;

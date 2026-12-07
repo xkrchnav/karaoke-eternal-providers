@@ -422,6 +422,27 @@ export interface ApproveResult {
   renamed: AppliedRename[];
 }
 
+/** One file of a rename preview: what it is called now and what approval would call it. */
+export interface RenamePreviewFile {
+  role: FileRole;
+  currentFilename: string;
+  newFilename: string;
+  /** True when the curated name equals the current name (nothing to rename). */
+  unchanged: boolean;
+}
+
+/**
+ * The exact names an approval with this artist/title would write. A preview
+ * reserves nothing: the approval re-checks collisions and the files on disk.
+ */
+export interface RenamePreview {
+  /** Artist spelling the approval would use (an existing known-artist spelling wins). */
+  artist: string;
+  title: string;
+  baseName: string;
+  files: RenamePreviewFile[];
+}
+
 /** Queue entry created for a newly scanned unit. */
 export interface CurationQueueInput {
   trackedMediaId: number;

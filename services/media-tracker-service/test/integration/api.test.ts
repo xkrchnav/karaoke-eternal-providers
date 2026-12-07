@@ -299,6 +299,75 @@ test('the queue approve flow renames the file and the feed keeps original names'
   assert.equal(page.items[0]?.approvedFilename, 'Artist - Song.mp4');
 });
 
+test('the rename preview shows the exact curated names without renaming anything', async (t) => {
+  const h = await setup();
+  t.after(() => h.close());
+
+  const mediaRoot = path.join(h.root, 'media');
+  await writeMediaFile(mediaRoot, 'old.mp3', 'audio-bytes');
+  await writeMediaFile(mediaRoot, 'old.cdg', 'lyrics-bytes');
+  await h.service.runScan();
+  h.repository.recordArtistApproval('ac dc', 'AC/DC', new Date().toISOString());
+  const item = h.curation.listQueue({}).items[0];
+  assert.ok(item !== undefined);
+
+  const cookie = await login(h);
+  const query = new URLSearchParams({ artist: 'ac dc', title: 'Señorita: Live' });
+  const response = await fetch(`${h.baseUrl}/admin/api/preview/${item.queueId}?${query.toString()}`, {
+    headers: { cookie },
+  });
+  assert.equal(response.status, 200);
+  const preview = await json<{
+    artist: string;
+    baseName: string;
+    files: Array<{ role: string; currentFilename: string; newFilename: string; unchanged: boolean }>;
+  }>(response);
+
+  // The known spelling wins and forbidden characters are replaced exactly as an approval would.
+  assert.equal(preview.artist, 'AC/DC');
+  assert.equal(preview.baseName, 'AC DC - Señorita Live');
+  assert.deepEqual(
+    preview.files.map((file) => [file.role, file.currentFilename, file.newFilename, file.unchanged]),
+    [
+      ['audio', 'old.mp3', 'AC DC - Señorita Live.mp3', false],
+      ['sidecar', 'old.cdg', 'AC DC - Señorita Live.cdg', false],
+    ],
+  );
+  assert.deepEqual((await fs.readdir(mediaRoot)).sort(), ['old.cdg', 'old.mp3']);
+
+  const unusable = await fetch(
+    `${h.baseUrl}/admin/api/preview/${item.queueId}?${new URLSearchParams({ artist: '???', title: 'Song' }).toString()}`,
+    { headers: { cookie } },
+  );
+  assert.equal(unusable.status, 400);
+  assert.match((await json<{ error: string }>(unusable)).error, /usable character/);
+});
+
+test('skipped items are listed and can return to the queue', async (t) => {
+  const h = await setup();
+  t.after(() => h.close());
+
+  await writeMediaFile(path.join(h.root, 'media'), 'Skip Me.mp4', 'video-bytes');
+  await h.service.runScan();
+  const item = h.curation.listQueue({}).items[0];
+  assert.ok(item !== undefined);
+
+  const cookie = await login(h);
+  const headers = { cookie, 'x-requested-with': 'XMLHttpRequest' };
+  assert.equal((await fetch(`${h.baseUrl}/admin/api/skip/${item.queueId}`, { method: 'POST', headers })).status, 200);
+
+  const skipped = await json<{ total: number; items: Array<{ queueId: number; status: string }> }>(
+    await fetch(`${h.baseUrl}/admin/api/skipped?search=skip`, { headers: { cookie } }),
+  );
+  assert.equal(skipped.total, 1);
+  assert.equal(skipped.items[0]?.status, 'skipped');
+
+  assert.equal((await fetch(`${h.baseUrl}/admin/api/unskip/${item.queueId}`, { method: 'POST', headers })).status, 200);
+  const after = await json<{ total: number }>(await fetch(`${h.baseUrl}/admin/api/skipped`, { headers: { cookie } }));
+  assert.equal(after.total, 0);
+  assert.equal(h.curation.listQueue({}).total, 1);
+});
+
 test('skip, unskip and reopen are exposed over HTTP', async (t) => {
   const h = await setup();
   t.after(() => h.close());
