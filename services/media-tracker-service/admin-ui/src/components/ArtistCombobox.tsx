@@ -10,7 +10,7 @@ export interface ArtistComboboxProps {
   value: string;
   onChange: (value: string) => void;
   suggestions: readonly ArtistSuggestion[];
-  /** `ARTIST_SUGGEST_MIN_CHARS`: typed length that enables mid-name matches. */
+  /** `ARTIST_SUGGEST_MIN_CHARS`: shortest shared substring that suggests a name. */
   minChars?: number;
   disabled?: boolean;
   placeholder?: string;
@@ -20,11 +20,14 @@ export interface ArtistComboboxProps {
  * Accessible artist autocomplete for the approval card.
  *
  * The input stays a normal text field (manual entry is always allowed); focusing
- * it opens an alphabetical list of the artists the tracker already knows, and
- * typing filters that list. Matching is case- and culture-insensitive: names
- * starting with the typed text come first, then (once the query reaches
- * `minChars` characters) names containing it, then names it contains, which is
- * what makes a pre-filled full artist name useful.
+ * it opens the list of artists the tracker already knows. An empty field lists
+ * every artist alphabetically; a pre-filled or typed value ranks the matching
+ * artists, putting a name that appears in the value in full first and then the
+ * longest shared substring, so both "Nohavica karaoke" and a parsed artist that
+ * still carries the title ("Jaroslav Nosek-Světové Vánoce") put the canonical
+ * spelling first. Matching is case- and culture-insensitive, and queries shorter
+ * than `minChars` only match names starting with them. Clearing the field brings
+ * the full list back.
  *
  * Keyboard and touch both work: arrows move, Enter selects, Escape closes, and
  * tapping an option fills the canonical spelling. A small "×" button clears the
@@ -44,15 +47,14 @@ export function ArtistCombobox({
   const inputRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
-  // On focus show the whole alphabetical list (mobile users pick from it); only
-  // filter once the admin actually types. The card is pre-filled with the parsed
-  // artist, and filtering immediately would hide every other suggestion.
-  const [filterByValue, setFilterByValue] = useState(false);
 
-  const filtered = useMemo(() => {
-    if (!filterByValue) return [...suggestions];
-    return matchArtistSuggestions(suggestions, value, minChars);
-  }, [filterByValue, minChars, suggestions, value]);
+  // The field is ranked by whatever it holds, typed or pre-filled by the card.
+  // An empty value returns the whole alphabetical list, so browsing still works
+  // after the admin clears it.
+  const filtered = useMemo(
+    () => matchArtistSuggestions(suggestions, value, minChars),
+    [minChars, suggestions, value],
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -79,14 +81,12 @@ export function ArtistCombobox({
     onChange(suggestion.name);
     setOpen(false);
     setActiveIndex(-1);
-    setFilterByValue(false);
     inputRef.current?.focus();
   };
 
   const clear = (): void => {
     onChange('');
-    // Clearing is the "clean input" state: show the whole known-artist list again.
-    setFilterByValue(false);
+    // Clearing is the "clean input" state: the empty value lists every artist.
     setActiveIndex(-1);
     setOpen(true);
     inputRef.current?.focus();
@@ -96,7 +96,6 @@ export function ArtistCombobox({
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       if (!open) {
-        setFilterByValue(false);
         setOpen(true);
         return;
       }
@@ -108,7 +107,6 @@ export function ArtistCombobox({
     if (event.key === 'ArrowUp') {
       event.preventDefault();
       if (!open) {
-        setFilterByValue(false);
         setOpen(true);
         return;
       }
@@ -155,13 +153,9 @@ export function ArtistCombobox({
           value={value}
           onChange={(event) => {
             onChange(event.target.value);
-            setFilterByValue(true);
             setOpen(true);
           }}
-          onFocus={() => {
-            setFilterByValue(false);
-            setOpen(true);
-          }}
+          onFocus={() => setOpen(true)}
           onKeyDown={handleKeyDown}
           disabled={disabled}
           placeholder={placeholder ?? 'Type or pick a known artist'}

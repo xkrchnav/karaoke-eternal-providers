@@ -290,17 +290,27 @@ are deliberately not suggestions: picking one must always reuse an artist the tr
 curated, which is also what makes auto-approval predictable. The list is small enough to send once and
 filter in the SPA; it grows only when an approval adds an artist.
 
-The SPA renders that list as an accessible combobox. Focusing shows the whole list (the card is
-pre-filled with the parsed name); typing filters it with case- and diacritic-insensitive matching:
+The SPA renders that list as an accessible combobox. Focusing it opens the list for the value it
+already holds: an empty field lists every artist alphabetically, while a parsed (pre-filled) or typed
+value ranks the matches with case- and diacritic-insensitive scoring:
 
-1. names starting with the query;
-2. names containing the query, once the normalized query is at least `minChars` characters long;
-3. names contained in the query, which keeps a pre-filled full artist name (for example a filename
-   parsed as `The Beatles - Live`) able to find `Beatles`.
+1. an artist whose whole normalized name appears in the value is a complete match and ranks above
+   partial ones, the longest complete name first, so "Nohavica karaoke" offers "Nohavica" before
+   "Jaromír Nohavica";
+2. other artists are listed when their longest contiguous substring with the value reaches `minChars`,
+   longer substrings first;
+3. remaining ties are ordered by display name, so the input list is never mutated or duplicated;
+4. a value shorter than `minChars` still matches names starting with it, because a one- or
+   two-character substring would match almost every artist.
 
-Each suggestion lands in exactly one bucket, so the list never repeats an artist. Keyboard and touch
-selection fills the canonical spelling. The card also offers a small **×** in both fields and a
-double-arrow button that swaps artist and title, for downloads saved in the opposite order.
+Complete names subsume the earlier prefix/contains/contained buckets: a mid-name word
+("karaoke Nohavica") and a pre-filled full artist name (a filename parsed as `The Beatles - Live`)
+both find the canonical spelling, while the artist named in full outranks one that only shares a
+fragment.
+
+Keyboard and touch selection fills the canonical spelling. The card also offers a small **×** in both
+fields and a double-arrow button that swaps artist and title, for downloads saved in the opposite
+order.
 
 Approval also canonicalizes server-side: if the typed artist normalizes to a `known_artists` key, the
 stored display casing is used for the filename and the known-artist upsert instead of creating a second

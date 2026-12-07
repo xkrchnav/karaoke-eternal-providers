@@ -157,13 +157,17 @@ so are the curation decisions and the known artists.
    and moves the card out of the queue; the queue offers **Undo** right after a skip, and the
    **Skipped** page lists skipped items so any of them can go back to the queue.
    The artist field is an autocomplete over the artists the tracker already knows (approved before,
-   the same list used for auto-approval). Matching is case- and accent-insensitive: names starting
-   with the typed text come first, and once the query reaches `ARTIST_SUGGEST_MIN_CHARS` (default 3)
-   characters, names that merely contain it are listed too — so a pre-filled full artist name from a
-   filename still finds the canonical spelling. A small **×** clears either field, and the double-arrow
-   button swaps artist and title for downloads whose filename order is reversed. A spelling that
-   normalizes to an existing artist is reused automatically, and a likely typo shows a “did you
-   mean” hint. Manual entry is always allowed.
+   the same list used for auto-approval). Matching is case- and accent-insensitive: an artist whose
+   whole name appears in the field is a complete match and is listed first, the longest complete name
+   first; other artists follow when the longest contiguous substring they share with the value
+   reaches `ARTIST_SUGGEST_MIN_CHARS` (default 3) characters, longer substrings first. So
+   "Nohavica karaoke" offers "Nohavica" before "Jaromír Nohavica", and a pre-filled full artist name
+   from a filename still finds the canonical spelling. Shorter input only matches names starting with
+   it. The list is ranked the same way for the artist the card pre-fills from the filename, and
+   clearing the field lists every known artist. A small **×** clears either
+   field, and the double-arrow button swaps artist and title for downloads whose filename order is
+   reversed. A spelling that normalizes to an existing artist is reused automatically, and a likely
+   typo shows a “did you mean” hint. Manual entry is always allowed.
 4. The card previews the exact file name(s) an approval would write, following the fields as you type
    (known-artist spelling, the filename rules below and the length cap applied). The preview reserves
    nothing; the approval checks everything again. Approving renames:
@@ -399,7 +403,7 @@ authenticates requests.
 | `AUTO_APPROVE_BLOCKLIST` | `unknown,various,various artists` | Normalized artist keys that never auto-approve. |
 | `FILENAME_FORBIDDEN_CHARS` | `/\:*?"<>|` | Characters replaced by a space in curated filenames. |
 | `FILENAME_MAX_LENGTH` | `180` | Maximum UTF-8 bytes of the base name. |
-| `ARTIST_SUGGEST_MIN_CHARS` | `3` | Minimum typed length before the artist autocomplete also matches names in the middle (1–50). Shorter input only matches names starting with it. |
+| `ARTIST_SUGGEST_MIN_CHARS` | `3` | Shortest shared substring (in characters) that suggests a known artist in the autocomplete (1–50). Longer shared substrings rank first; shorter typed text only matches names starting with it. |
 
 `LOG_LEVEL` is `silent`, `error`, `warn`, `info` (default) or `debug`.
 

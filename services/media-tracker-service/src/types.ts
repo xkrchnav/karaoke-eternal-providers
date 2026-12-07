@@ -495,7 +495,7 @@ export interface ArtistSuggestion {
 /** Response of `GET /admin/api/artists`. */
 export interface ArtistSuggestionsResponse {
   artists: ArtistSuggestion[];
-  /** `ARTIST_SUGGEST_MIN_CHARS`: query length that enables mid-name matches. */
+  /** `ARTIST_SUGGEST_MIN_CHARS`: shortest shared substring that suggests an artist. */
   minChars: number;
 }
 
