@@ -39,8 +39,9 @@ test('the longest common substring length is a contiguous match', () => {
 });
 
 test('a shared substring at least minChars long matches, wherever it sits', () => {
-  // Exact name, extra leading words and a pre-filled full name all match.
-  assert.deepEqual(names('Nohavica'), ['Jaromír Nohavica', 'Nohavica', 'Nohavica Tribute']);
+  // The exact name wins its tie, extra leading words and a pre-filled full name
+  // still match.
+  assert.deepEqual(names('Nohavica'), ['Nohavica', 'Jaromír Nohavica', 'Nohavica Tribute']);
   assert.deepEqual(names('karaoke Nohavica'), ['Jaromír Nohavica', 'Nohavica', 'Nohavica Tribute']);
   assert.deepEqual(names('The Beatles - Live'), ['The Beatles']);
   assert.deepEqual(names('AC/DC - Live'), ['AC/DC']);
@@ -52,7 +53,7 @@ test('shorter shared substrings than minChars do not match', () => {
   assert.deepEqual(names('ka', 2), []);
 });
 
-test('matches are ranked by shared substring length, then by name', () => {
+test('matches are ranked by shared substring length, then exact name, then name', () => {
   // "michael jackson" shares 15 characters with Jackson and nothing longer
   // with the other artists.
   assert.deepEqual(names('michael jackson'), ['Michael Jackson']);
@@ -60,8 +61,8 @@ test('matches are ranked by shared substring length, then by name', () => {
   assert.equal(names('Michael Jackson Tribute')[0], 'Michael Jackson');
 
   // All three Nohavica artists share exactly 8 characters with the query, so
-  // the alphabetical name decides.
-  assert.deepEqual(names('Nohavica'), ['Jaromír Nohavica', 'Nohavica', 'Nohavica Tribute']);
+  // the exact normalized name wins before the alphabetical tie-break.
+  assert.deepEqual(names('Nohavica'), ['Nohavica', 'Jaromír Nohavica', 'Nohavica Tribute']);
   // "Nohavica Tribute" shares 15 characters, the other two share 8.
   assert.deepEqual(names('Nohavica Tribute'), [
     'Nohavica Tribute',
@@ -70,9 +71,15 @@ test('matches are ranked by shared substring length, then by name', () => {
   ]);
 });
 
+test('the exact artist is not promoted above a longer shared substring', () => {
+  // "Nohavica" is an exact key, but "Jaromír Nohavica" shares 9 characters with
+  // the query "karaoke Nohavica" against its 8, so length still wins.
+  assert.deepEqual(names('karaoke Nohavica'), ['Jaromír Nohavica', 'Nohavica', 'Nohavica Tribute']);
+});
+
 test('matching ignores case, accents and articles', () => {
-  assert.deepEqual(names('nohavica'), ['Jaromír Nohavica', 'Nohavica', 'Nohavica Tribute']);
-  assert.deepEqual(names('NOHÁVICA'), ['Jaromír Nohavica', 'Nohavica', 'Nohavica Tribute']);
+  assert.deepEqual(names('nohavica'), ['Nohavica', 'Jaromír Nohavica', 'Nohavica Tribute']);
+  assert.deepEqual(names('NOHÁVICA'), ['Nohavica', 'Jaromír Nohavica', 'Nohavica Tribute']);
   assert.deepEqual(names('beyonce'), ['Beyoncé']);
   assert.deepEqual(names('BEYONCÉ'), ['Beyoncé']);
   assert.deepEqual(names('beatles'), ['The Beatles']);

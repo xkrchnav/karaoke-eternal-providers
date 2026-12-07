@@ -290,14 +290,15 @@ are deliberately not suggestions: picking one must always reuse an artist the tr
 curated, which is also what makes auto-approval predictable. The list is small enough to send once and
 filter in the SPA; it grows only when an approval adds an artist.
 
-The SPA renders that list as an accessible combobox. Focusing shows the whole list (the card is
-pre-filled with the parsed name); typing filters it with case- and diacritic-insensitive matching.
-Every candidate scores the length of the longest contiguous substring it shares with the normalized
-query:
+The SPA renders that list as an accessible combobox. Focusing it opens the list for the value it
+already holds: an empty field lists every artist alphabetically, while a parsed (pre-filled) or typed
+value ranks the matches with case- and diacritic-insensitive substring scoring. Every candidate
+scores the length of the longest contiguous substring it shares with the normalized query:
 
 1. artists sharing at least `minChars` characters are listed, longest shared substring first;
-2. equal scores are ordered by display name, so the input list is never mutated or duplicated;
-3. a query shorter than `minChars` still matches names starting with it, because a one- or
+2. an exact normalized match wins a tie, so typing a known name puts it first;
+3. the remaining ties are ordered by display name, so the input list is never mutated or duplicated;
+4. a query shorter than `minChars` still matches names starting with it, because a one- or
    two-character substring would match almost every artist.
 
 That single rule subsumes the earlier prefix/contains/contained buckets: a mid-name word

@@ -10,7 +10,9 @@
  *    long, which is what makes "karaoke Nohavica" find "Jaromír Nohavica";
  * 2. longer shared substrings rank first, so a query that names an artist
  *    completely beats one that only matches a common word;
- * 3. tied artists are ordered by name (alphabetically, case-insensitive).
+ * 3. a name that normalizes to the query itself wins a tie, so typing a known
+ *    name puts that exact artist first;
+ * 4. the remaining ties are ordered by name (alphabetically, case-insensitive).
  *
  * A query shorter than `minChars` stays prefix-only: a three-character
  * substring is a weak signal, and ranking by its length would otherwise hide
@@ -58,9 +60,10 @@ export function longestCommonSubstringLength(left: string, right: string): numbe
  * An empty (or whitespace-only) query returns every suggestion unchanged; the
  * server already sorts them alphabetically. Otherwise artists sharing a
  * substring of at least `minChars` characters are returned, longest shared
- * substring first and name second. Queries shorter than `minChars` only match
- * names starting with them, in their existing order. The input is never
- * mutated and no suggestion is returned twice.
+ * substring first, then an exact normalized match, then by name. Queries
+ * shorter than `minChars` only match names starting with them, in their
+ * existing order. The input is never mutated and no suggestion is returned
+ * twice.
  */
 export function matchArtistSuggestions<T extends ArtistKeyEntry>(
   suggestions: readonly T[],
@@ -85,6 +88,13 @@ export function matchArtistSuggestions<T extends ArtistKeyEntry>(
 
   candidates.sort((left, right) => {
     if (left.length !== right.length) return right.length - left.length;
+
+    // Typing a known name should offer that exact artist before longer names
+    // that merely contain it ("Nohavica" before "Jaromír Nohavica").
+    const leftExact = left.suggestion.key === normalizedQuery;
+    const rightExact = right.suggestion.key === normalizedQuery;
+    if (leftExact !== rightExact) return leftExact ? -1 : 1;
+
     return left.suggestion.name.localeCompare(right.suggestion.name, undefined, {
       sensitivity: 'base',
     });

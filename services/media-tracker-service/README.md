@@ -161,7 +161,9 @@ so are the curation decisions and the known artists.
    longest contiguous substring the typed text shares with a known name: an artist is listed once
    that substring reaches `ARTIST_SUGGEST_MIN_CHARS` (default 3) characters, and longer matches come
    first, so "karaoke Nohavica" and a pre-filled full artist name from a filename both find the
-   canonical spelling. Shorter input only matches names starting with it. A small **×** clears either
+   canonical spelling. Shorter input only matches names starting with it, and an exact known artist
+   wins a tie. The list is ranked the same way for the artist the card pre-fills from the filename;
+   clearing the field lists every known artist. A small **×** clears either
    field, and the double-arrow button swaps artist and title for downloads whose filename order is
    reversed. A spelling that normalizes to an existing artist is reused automatically, and a likely
    typo shows a “did you mean” hint. Manual entry is always allowed.
