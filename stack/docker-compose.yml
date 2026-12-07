@@ -2,10 +2,18 @@ name: karaoke-eternal-stack
 
 # Karaoke Eternal, both song providers and the media tracker, sharing one media folder.
 #
-#   Karaoke Eternal   http://localhost:${KARAOKE_PORT:-8080}
-#   YouTube provider  http://localhost:${YOUTUBE_PROVIDER_PORT:-3030}
-#   Archive provider  http://localhost:${ARCHIVE_PROVIDER_PORT:-3031}
-#   Media tracker     http://localhost:${MEDIA_TRACKER_PORT:-4300}
+#   Karaoke Eternal   http://<host>:${KARAOKE_PORT:-8080}       (LAN: singers use it)
+#   YouTube provider  http://127.0.0.1:${YOUTUBE_PROVIDER_PORT:-3030}
+#   Archive provider  http://127.0.0.1:${ARCHIVE_PROVIDER_PORT:-3031}
+#   Media tracker     http://127.0.0.1:${MEDIA_TRACKER_PORT:-4300}
+#
+# Only Karaoke Eternal is published on every interface. The providers, the
+# tracker and the optional PO-token sidecar are published on 127.0.0.1 only:
+# Karaoke Eternal and the providers reach each other over the Compose network,
+# so nothing else on the LAN can start downloads, read the library or rename
+# files. To expose them on purpose, set PROVIDER_BIND_ADDRESS /
+# MEDIA_TRACKER_BIND_ADDRESS (see .env.example) together with API_KEY,
+# TRACKER_FEED_TOKEN and an admin password.
 #
 # Inside the stack, Karaoke Eternal reaches the providers at:
 #   http://provider:3030
@@ -37,7 +45,8 @@ services:
     image: ghcr.io/xkrchnav/karaoke-eternal-youtube-provider:${YOUTUBE_PROVIDER_TAG:-latest}
     container_name: karaoke-eternal-youtube-provider
     ports:
-      - "${YOUTUBE_PROVIDER_PORT:-3030}:3030"
+      # Host access for curl/debugging only; Karaoke Eternal uses the Compose network.
+      - "${PROVIDER_BIND_ADDRESS:-127.0.0.1}:${YOUTUBE_PROVIDER_PORT:-3030}:3030"
     environment:
       PORT: 3030
       MEDIA_ROOT: /mnt/karaoke
@@ -49,6 +58,7 @@ services:
       # Hide search results the tracker already has on disk. Override the URL in
       # .env; if it is unreachable the providers keep working (unfiltered).
       MEDIA_TRACKER_URL: ${MEDIA_TRACKER_URL:-http://media-tracker:4300}
+      MEDIA_TRACKER_TOKEN: ${TRACKER_FEED_TOKEN:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:
       - "${KARAOKE_MEDIA_DIR:-./media}:/mnt/karaoke"
@@ -59,7 +69,8 @@ services:
     image: ghcr.io/xkrchnav/karaoke-eternal-archive-provider:${ARCHIVE_PROVIDER_TAG:-latest}
     container_name: karaoke-eternal-archive-provider
     ports:
-      - "${ARCHIVE_PROVIDER_PORT:-3031}:3030"
+      # Host access for curl/debugging only; Karaoke Eternal uses the Compose network.
+      - "${PROVIDER_BIND_ADDRESS:-127.0.0.1}:${ARCHIVE_PROVIDER_PORT:-3031}:3030"
     environment:
       PORT: 3030
       MEDIA_ROOT: /mnt/karaoke
@@ -70,6 +81,7 @@ services:
       # Hide search results the tracker already has on disk. Override the URL in
       # .env; if it is unreachable the providers keep working (unfiltered).
       MEDIA_TRACKER_URL: ${MEDIA_TRACKER_URL:-http://media-tracker:4300}
+      MEDIA_TRACKER_TOKEN: ${TRACKER_FEED_TOKEN:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:
       - "${KARAOKE_MEDIA_DIR:-./media}:/mnt/karaoke"
@@ -84,7 +96,9 @@ services:
     image: ghcr.io/xkrchnav/karaoke-eternal-media-tracker:${MEDIA_TRACKER_TAG:-latest}
     container_name: karaoke-eternal-media-tracker
     ports:
-      - "${MEDIA_TRACKER_PORT:-4300}:4300"
+      # Loopback by default. To curate from a phone, set MEDIA_TRACKER_BIND_ADDRESS
+      # together with the admin password and TRACKER_FEED_TOKEN (see .env.example).
+      - "${MEDIA_TRACKER_BIND_ADDRESS:-127.0.0.1}:${MEDIA_TRACKER_PORT:-4300}:4300"
     environment:
       MEDIA_ROOT: /media
       TRACKER_DB_PATH: /data/media-tracker.sqlite
@@ -94,12 +108,16 @@ services:
       SINGLE_FILE_EXTS: ${SINGLE_FILE_EXTS:-.mp4,.mkv,.webm,.avi,.mov,.m4v}
       PAIRED_AUDIO_EXTS: ${PAIRED_AUDIO_EXTS:-.mp3,.ogg,.wav,.flac,.m4a}
       PAIRED_SIDECAR_EXTS: ${PAIRED_SIDECAR_EXTS:-.cdg}
+      # Library reads for the providers (/api/tracked/*) need this bearer token
+      # when it is set; both providers receive the same value.
+      TRACKER_FEED_TOKEN: ${TRACKER_FEED_TOKEN:-}
       # Admin UI (optional): without a password hash /admin answers 503 and no
       # files are curated. Generate the hash with `npm run tracker:hash-password`.
       TRACKER_ADMIN_USERNAME: ${TRACKER_ADMIN_USERNAME:-admin}
       TRACKER_ADMIN_PASSWORD_HASH: ${TRACKER_ADMIN_PASSWORD_HASH:-}
       TRACKER_SESSION_SECRET: ${TRACKER_SESSION_SECRET:-}
       TRACKER_SESSION_TTL_MS: ${TRACKER_SESSION_TTL_MS:-28800000}
+      TRACKER_SESSION_ABSOLUTE_TTL_MS: ${TRACKER_SESSION_ABSOLUTE_TTL_MS:-}
       TRACKER_SECURE_COOKIES: ${TRACKER_SECURE_COOKIES:-false}
       # DANGER: true skips the /admin login entirely; trusted networks only.
       UNSAFE_ANONYMOUS: ${UNSAFE_ANONYMOUS:-false}
@@ -114,7 +132,9 @@ services:
       # The tracker renames approved files, so the library must be writable by
       # the container's PUID/PGID.
       - "${KARAOKE_MEDIA_DIR:-./media}:/media"
-      # Tracker's own SQLite database; safe to delete and rebuild by rescanning.
+      # Tracker's own SQLite database: original names, decisions, known artists
+      # and the rename history. A rescan cannot rebuild those; back it up (see
+      # the stack README) together with the media folder.
       - media-tracker-data:/data
     user: "${PUID:-1000}:${PGID:-1000}"
     restart: unless-stopped
@@ -134,10 +154,11 @@ services:
     container_name: karaoke-pot-provider
     profiles: ["pot"]
     ports:
-      - "${POT_PROVIDER_PORT:-4416}:4416"
+      - "${PROVIDER_BIND_ADDRESS:-127.0.0.1}:${POT_PROVIDER_PORT:-4416}:4416"
     restart: unless-stopped
 
 volumes:
-  # Tracker index; holds no Karaoke Eternal data, so losing it only costs a rescan
-  # and re-approval (the media files themselves are never tracked here).
+  # Tracker index: original names, curation decisions, known artists and the
+  # rename history. It holds no Karaoke Eternal data, but a rescan cannot
+  # recreate it, so back it up with the media folder.
   media-tracker-data:

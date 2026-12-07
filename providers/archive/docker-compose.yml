@@ -22,7 +22,9 @@ services:
       context: .
     container_name: karaoke-eternal-archive-provider
     ports:
-      - "${PROVIDER_PORT:-3030}:3030"
+      # 127.0.0.1 only: Karaoke Eternal reaches the provider over the Compose
+      # network. Set PROVIDER_BIND_ADDRESS=0.0.0.0 only together with API_KEY.
+      - "${PROVIDER_BIND_ADDRESS:-127.0.0.1}:${PROVIDER_PORT:-3030}:3030"
     environment:
       PORT: 3030
       MEDIA_ROOT: /mnt/karaoke
