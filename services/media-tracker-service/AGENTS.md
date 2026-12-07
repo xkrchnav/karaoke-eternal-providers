@@ -46,12 +46,14 @@ removes.
    and reserves its target names in-process, then re-verifies every file against the scanned unit:
    regular file (symlinks refused), real parent folder inside the real `MEDIA_ROOT`, and a recomputed
    content fingerprint equal to the tracked unit fingerprint (this also covers the size). It refuses
-   targets that exist on disk or belong to another unit. Every move goes through `moveNoReplace`: hard
-   link to the new name (`EEXIST` = taken), re-check the old name's device/inode at that same path,
-   then unlink it; without hard-link support, check-then-rename serialized in-process. Rollback only
-   moves files whose identity still matches and never over an existing name. Never call a plain
-   `rename()` onto a name that may exist, and keep the temporary `.tracker-tmp` names for case-only
-   renames.
+   targets that exist on disk or belong to another unit (a case-only rename skips the on-disk
+   pre-check: it finds its own source on case-insensitive filesystems, under another inode on CIFS
+   `noserverino`, and its second move refuses a real occupant). Every move goes through
+   `moveNoReplace`: hard link to the new name (`EEXIST` = taken), re-check the old name's
+   device/inode at that same path, then unlink it; without hard-link support, check-then-rename
+   serialized in-process. Rollback only moves files whose identity still matches and never over an
+   existing name. Never call a plain `rename()` onto a name that may exist, and keep the temporary
+   `.tracker-tmp` names for case-only renames.
 6. **Auto-approval is opt-in per artist.** Only artists explicitly approved before are auto-approved,
    never blocklisted artists; any failure falls back to `pending` with a note.
 7. **The provider feed excludes `missing` units.** A stale row must not hide a search result.
@@ -63,7 +65,8 @@ removes.
 10. **A decision belongs to the reviewed files.** Only a whole-unit fingerprint match keeps an
     approval or skip. A match through one file continues the tracked unit only when exactly one
     tracked unit qualifies and nothing else in the scan claims it, and then sends the item back to
-    `pending`; every other overlap is a conflict scan issue.
+    `pending`; every other overlap is a conflict scan issue. New units that share a file within one
+    scan are conflicts too (never inserted): `tracked_media_files.file_hash` is unique.
 11. **Library reads and operator actions are not public.** `/api/tracked/*` go through the
     `TRACKER_FEED_TOKEN` guard (constant-time comparison, 401). Scan status, rescans and reports live
     under `/admin/api` behind the session; the old `/api/rescan` and `/api/reports/*` answer 410. Admin

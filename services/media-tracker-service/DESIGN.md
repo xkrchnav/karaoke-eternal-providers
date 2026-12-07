@@ -163,6 +163,8 @@ partial match = tracked units that own one of the unit's file hashes (only when 
 for each unit:
   if duplicate fingerprint in this scan → track one conflict unit; never rename
   else if whole match → continue that unit (its curation decision stays)
+  else if it shares a file with another unit of this scan that is not a whole match → report a
+          conflict scan issue ("shares an identical file with <other file>"); insert nothing
   else if no partial match → insert unit (active) + files; create queue entry (maybe auto-approve)
   else if exactly one tracked unit shares a file, no whole match claimed it and no other scanned unit
           shares a file with it → continue that unit, then send an approved/auto_approved/skipped
@@ -190,6 +192,9 @@ continues the tracked identity only in the unambiguous case above, and its queue
 `pending` (`the files changed after this item was approved; review it again`) with the `approved_*`
 history kept. Every other overlap becomes a conflict scan issue and leaves the tracked rows' paths and
 decisions alone; flagging their status as `conflict` never overwrites an approved or skipped decision.
+The same applies to new media that shares a file with other new media in one scan (two pairs with a
+copied `.cdg`): tracked files are unique by content, so neither is tracked, queued or auto-renamed
+until one copy is replaced or removed.
 
 ## 7. Curation algorithm
 
@@ -208,8 +213,9 @@ verify tracked files against the scanned unit:
   lstat: a regular file, not a symlink; remember device + inode
   recompute the content fingerprints; the unit fingerprint must equal the tracked one (covers size)
 verify collisions:
-  nothing on disk under the target name (a case-only rename may only find its own source,
-    same device + inode)
+  nothing on disk under the target name; a case-only rename skips this check, because it finds its
+    own source on a case-insensitive filesystem and shares that number every name separately (CIFS
+    with noserverino) report another inode for it; its second move refuses a distinct file instead
   target not used by another unit (case-insensitive)
 rename, never replacing an existing name (below):
   no case-only → sidecar then audio/single; rollback completed renames on failure

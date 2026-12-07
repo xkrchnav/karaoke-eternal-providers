@@ -174,8 +174,9 @@ so are the curation decisions and the known artists.
 6. A decision belongs to the exact files that were reviewed. Moving or renaming a curated unit outside
    the tracker keeps its decision, but if one file of a pair changes (for example a corrected `.cdg`)
    the item goes back to the queue with a note. A unit that shares a file with other tracked media in
-   a way the scan cannot resolve is reported under **Issues** as a conflict; units parked as conflict
-   or incomplete return to the queue once the scan sees them complete again.
+   a way the scan cannot resolve, or new media that shares a file with other new media (a copied
+   `.cdg`), is reported under **Issues** as a conflict; units parked as conflict or incomplete return
+   to the queue once the scan sees them complete again.
 
 Filename rules:
 
