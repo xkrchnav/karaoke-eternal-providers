@@ -42,7 +42,7 @@ docker compose ps
 
 Open <http://localhost:8080>, create the admin account, then configure the providers (below).
 
-> The `latest` provider and tracker images are published by the newest `v0.2.x` release (`v0.2.3`).
+> The `latest` provider and tracker images are published by the newest `v0.2.x` release (`v0.2.4`).
 > If a pull is denied, open that package under the repository owner's **Packages** tab → *Package
 > settings* → *Change visibility* → **Public**, or run `docker login ghcr.io`. The local build below
 > works without GHCR. Images already present locally are not re-pulled by `docker compose up -d`;
@@ -397,7 +397,7 @@ You can also set `PUID`/`PGID` to the owner of that folder, or `chown -R 1000:10
 | Symptom | Fix |
 | --- | --- |
 | `pull access denied` / `denied` for a provider image | The GHCR package is still private. Make it public, `docker login ghcr.io`, or use the local build override. |
-| `pull access denied` for `karaoke-eternal-media-tracker` | The tracker image is published by the `v0.2.x` releases (newest: `v0.2.3`). If the pull still fails, build it locally with `docker-compose.build.yml`, or set `MEDIA_TRACKER_TAG` to a published version. |
+| `pull access denied` for `karaoke-eternal-media-tracker` | The tracker image is published by the `v0.2.x` releases (newest: `v0.2.4`). If the pull still fails, build it locally with `docker-compose.build.yml`, or set `MEDIA_TRACKER_TAG` to a published version. |
 | `port is already allocated` | Another stack owns 8080/3030/3031/4300. Stop it, or change `KARAOKE_PORT` / `YOUTUBE_PROVIDER_PORT` / `ARCHIVE_PROVIDER_PORT` / `MEDIA_TRACKER_PORT` in `.env`. |
 | A provider or the tracker is unreachable from another machine | They are published on `127.0.0.1` only. See [Expose a provider or the tracker](#expose-a-provider-or-the-tracker). |
 | `container name "/karaoke-eternal" is already in use` | A standalone Karaoke Eternal stack is still running. `docker compose down` there first. |

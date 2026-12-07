@@ -198,16 +198,16 @@ The provider-specific details, configuration tables and troubleshooting live in
 Both providers and the media tracker are published to **GitHub Container Registry**:
 
 ```text
-ghcr.io/xkrchnav/karaoke-eternal-youtube-provider:{0.2.3, 0.2, 0, latest, sha-…}
-ghcr.io/xkrchnav/karaoke-eternal-archive-provider:{0.2.3, 0.2, 0, latest, sha-…}
-ghcr.io/xkrchnav/karaoke-eternal-media-tracker:{0.2.3, 0.2, 0, latest, sha-…}
+ghcr.io/xkrchnav/karaoke-eternal-youtube-provider:{0.2.4, 0.2, 0, latest, sha-…}
+ghcr.io/xkrchnav/karaoke-eternal-archive-provider:{0.2.4, 0.2, 0, latest, sha-…}
+ghcr.io/xkrchnav/karaoke-eternal-media-tracker:{0.2.4, 0.2, 0, latest, sha-…}
 ```
 
 Cut a release:
 
 ```bash
-git tag -a v0.2.3 -m "v0.2.3"
-git push origin v0.2.3
+git tag -a v0.2.4 -m "v0.2.4"
+git push origin v0.2.4
 ```
 
 The [release workflow](./.github/workflows/release.yml) builds `linux/amd64` + `linux/arm64` for
@@ -215,7 +215,7 @@ both providers and the tracker, pushes the images with SBOM and provenance, and 
 Release. The stack follows `latest` for all three images by default; set `YOUTUBE_PROVIDER_TAG` /
 `ARCHIVE_PROVIDER_TAG` / `MEDIA_TRACKER_TAG` in `stack/.env` to pin a specific release.
 
-The `v0.1.1`, `v0.2.0`, `v0.2.1`, `v0.2.2` and `v0.2.3` images are published. If a package is private, open it under
+The `v0.1.1`, `v0.2.0`, `v0.2.1`, `v0.2.2`, `v0.2.3` and `v0.2.4` images are published. If a package is private, open it under
 the repository owner's **Packages** tab → *Package settings* → *Change visibility* → **Public**,
 otherwise `docker pull` needs a login.
 
