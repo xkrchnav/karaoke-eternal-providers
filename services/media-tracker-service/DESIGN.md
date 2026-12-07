@@ -53,15 +53,17 @@ src/index.ts                 composition root: config, repo, scanner, curation, 
 ├─ src/db/**                 SQLite persistence (node:sqlite), migrations
 ├─ src/curation/**           queue, filename planning, rename execution, approvals, locks
 │  ├─ filename.ts            sanitization + target path plan (pure)
-│  ├─ renameExecutor.ts      ordered renames with rollback (injectable filesystem)
-│  └─ curationService.ts     workflow + verification + audit trail
-├─ src/auth/**               argon2id, HS256 JWT sessions, cookies
+│  ├─ renameExecutor.ts      ordered no-replace renames with rollback (injectable filesystem)
+│  └─ curationService.ts     workflow + on-disk verification + preview + audit trail
+├─ src/auth/**               argon2id, HS256 JWTs + in-memory session store, cookies
 ├─ src/service.ts            scan orchestration + provider-facing read model
-└─ src/api/**                public routes, admin routes, SPA static serving
+└─ src/api/**                provider feed (bearer token), admin routes, SPA static serving
 ```
 
 The scanner has no database dependency and is deterministic for a fixed tree. The curation service is
-the only module that writes to the media folder. The repository is the only module that runs SQL.
+the only module that writes to the media folder, and only while curation is enabled
+(`curationEnabled(config)`: an admin password hash or `UNSAFE_ANONYMOUS=true`). The repository is the
+only module that runs SQL.
 
 ## 4. Schema
 
@@ -100,7 +102,8 @@ One row per logical unit.
 
 One row per physical file (1 for a single, 2 for a pair): `role` (`single`/`audio`/`sidecar`),
 `file_hash` (UNIQUE), size, current/original paths and filenames, mtime. Matching a scan result to a
-tracked row uses `unit_fingerprint` first, then any file hash.
+tracked row uses `unit_fingerprint`; a match through a single file hash is only accepted when it is
+unambiguous (see section 6).
 
 ### `rename_events`
 
@@ -139,31 +142,54 @@ touching a file does not create a new unit.
 Consequences:
 
 - a content-identical move/rename keeps the same unit and is recorded as a rename;
-- a re-encode, retag or edited sidecar changes content and becomes a new unit (the old one becomes
-  `missing`);
+- a re-encode or retag of a single file, or a pair whose two files both changed, becomes a new unit
+  (the old one becomes `missing`);
+- a pair where only one file changed (for example an edited sidecar) keeps its identity when that match
+  is unambiguous, but its curation decision does not carry over (section 6);
 - byte-identical duplicates in one scan cannot be disambiguated: the service tracks one unit with
   `status = conflict` and does not rename anything.
+
+Paths are stored as POSIX relative paths. Only on Windows is `\` converted to `/`; on POSIX a backslash
+is an ordinary filename character, and rewriting it would point the stored path at a different file
+than the one that was fingerprinted.
 
 ## 6. Scan algorithm
 
 ```text
 start scan_run
 scan MEDIA_ROOT (skip symlinks, unsupported extensions)
+whole match   = tracked unit with the same unit_fingerprint
+partial match = tracked units that own one of the unit's file hashes (only when there is no whole match)
 for each unit:
-  existing = by unit_fingerprint, else by any file_hash
   if duplicate fingerprint in this scan → track one conflict unit; never rename
-  if no existing → insert unit (active) + files; create queue entry (maybe auto-approve)
-  else if unit has a live approval lock → skip it (the next scan sees the curated path)
+  else if whole match → continue that unit (its curation decision stays)
+  else if no partial match → insert unit (active) + files; create queue entry (maybe auto-approve)
+  else if exactly one tracked unit shares a file, no whole match claimed it and no other scanned unit
+          shares a file with it → continue that unit, then send an approved/auto_approved/skipped
+          queue row back to pending with a note
+  else → report a conflict scan issue ("shares an identical file with tracked media #…"); move nothing
+continue a unit:
+  if it has a live approval lock → skip it (the next scan sees the curated path)
   else if paths changed → update current_*; record one rename_event per file (performed_by=scanner)
   else → touch; upsert file rows; refresh fingerprint/media kind if content changed; heal status
+  queue row: pending gets the latest parsed proposal; conflict/incomplete → pending
 persist scan issues; flag tracked units whose hashes appear in an issue as conflict/incomplete
 mark every tracked unit not seen this scan as missing
 finish scan_run
 ```
 
-Status healing is deliberately conservative: a unit that is complete again becomes `active`, but a
-curated (`approved`) queue row is never re-opened by the scanner. An external move of an approved file
-keeps the approval for audit; the next approval is a new decision.
+Status healing is deliberately conservative: a unit that is complete again becomes `active`, and a queue
+row parked as `conflict` or `incomplete` returns to `pending`. A whole-unit match never re-opens an
+`approved`, `auto_approved` or `skipped` row: an external move of an approved file keeps the approval
+for audit; the next approval is a new decision.
+
+A partial match is different, because a decision applies to the exact files that were reviewed. Without
+this rule, different media that happens to share one byte-identical file (typically a `.cdg`) with an
+approved pair could take over that pair's row, paths and approval. So a unit matched through one file
+continues the tracked identity only in the unambiguous case above, and its queue row goes back to
+`pending` (`the files changed after this item was approved; review it again`) with the `approved_*`
+history kept. Every other overlap becomes a conflict scan issue and leaves the tracked rows' paths and
+decisions alone; flagging their status as `conflict` never overwrites an approved or skipped decision.
 
 ## 7. Curation algorithm
 
@@ -171,15 +197,21 @@ keeps the approval for audit; the next approval is a new decision.
 
 ```text
 load queue item + unit
+require curation enabled (admin password hash or UNSAFE_ANONYMOUS)   → 503 otherwise
 require status pending (or auto_approved for the auto path)
 require unit.status == active and, for pairs, a tracked sidecar
 validate artist/title, build "{artist} - {title}" (sanitize, collapse, cap)
 acquire lock (60 s TTL)                       → 409 if another holder
-verify tracked files: exist, regular files, size still matches the scan
+reserve the target names in this process      → 409 if a running approval already claimed one
+verify tracked files against the scanned unit:
+  realpath of the file's folder still inside realpath(MEDIA_ROOT)
+  lstat: a regular file, not a symlink; remember device + inode
+  recompute the content fingerprints; the unit fingerprint must equal the tracked one (covers size)
 verify collisions:
-  target not already on disk (case-only rename of the same inode is allowed)
+  nothing on disk under the target name (a case-only rename may only find its own source,
+    same device + inode)
   target not used by another unit (case-insensitive)
-rename:
+rename, never replacing an existing name (below):
   no case-only → sidecar then audio/single; rollback completed renames on failure
   case-only    → all files via a unique ".tracker-tmp" name, then to the final name
 persist in one SQLite transaction:
@@ -187,8 +219,32 @@ persist in one SQLite transaction:
   queue → approved/auto_approved + approved_* + reviewer + timestamp
   rename_events (one per moved file)
   upsert known_artists
-release lock
+release target reservations and lock
 ```
+
+Any verification failure answers 409 and renames nothing (a changed file:
+`the files changed since the last scan; rescan the library, then review this item again`).
+
+Every move is **no-replace** (`moveNoReplace` in `renameExecutor.ts`):
+
+1. `lstat` the source: it must be a regular file and, when the caller passes an expected identity,
+   still have that device + inode.
+2. `link(old, new)`. The hard link fails with `EEXIST` when the new name is taken, so nothing is ever
+   overwritten; that failure answers 409 (`a file with the curated name already exists`).
+3. `lstat` the old name again, check that it still has the identity read at that same path in step 1,
+   then `unlink` it. If that check fails, the new link is removed again.
+4. Return the identity that the **new** name reports. Later steps (the second phase of a case-only
+   rename, rollback) compare against it, because some network filesystems (for example CIFS with
+   `noserverino`) report a different inode number for every link of a file.
+
+When `link` fails because the filesystem cannot create hard links (`EPERM`, `ENOTSUP`, `EXDEV`, …), the
+move falls back to "check the target is free, then `rename`", serialized inside the process so two
+approvals of this tracker can never both claim one name. Another process writing the same name at that
+moment is not covered by the fallback.
+
+Rollback undoes the performed moves in reverse order with the same `moveNoReplace`: a file is moved back
+only while its new name still holds the exact file this batch moved, and never onto an old name that is
+in use again. Steps that cannot be undone are logged and reported instead of being forced.
 
 If the SQLite transaction fails after the files moved, the service renames every file back (best
 effort), records the error in `curation_queue.notes`, keeps the item pending and returns 500.
@@ -204,7 +260,9 @@ move a file between library folders, so a curated name cannot create a cross-fol
 
 Case-only changes go through a temporary name because Windows and default macOS filesystems are
 case-insensitive: `song.mp3 → Song.mp3` is otherwise a no-op or a collision. Temporary names end in
-`.tracker-tmp` (an unsupported media extension), so a concurrent scan cannot mistake them for media.
+`.tracker-tmp` (an unsupported media extension), so a concurrent scan cannot mistake them for media. On a
+case-sensitive filesystem, a distinct file that already uses the final name makes the second phase fail
+instead of being replaced.
 
 ### 7.3 Auto-approval
 
@@ -213,6 +271,10 @@ folded, punctuation collapsed, leading/trailing articles removed). If the key ex
 `known_artists` and is not in `AUTO_APPROVE_BLOCKLIST`, insert the queue row as `auto_approved` and run
 the exact same approval flow with `reviewer = auto` and the stored display casing. Any failure sets the
 row back to `pending` and puts the reason in `notes`; auto-approval never hides an item.
+
+Auto-approval only runs while curation is enabled. A tracker without an admin account (and without
+`UNSAFE_ANONYMOUS=true`) keeps every new unit `pending`, even when a retained database still lists its
+artist in `known_artists`; `/health` then reports `autoApproveKnownArtists: false`.
 
 ### 7.4 Artist suggestions and duplicate prevention
 
@@ -240,6 +302,19 @@ entry. The SPA additionally flags an exact normalized duplicate ("This matches e
 a one-edit near match ("Similar to existing artist X; if this is a typo…"). Near matches are only a
 hint; they never rewrite a genuinely new artist automatically.
 
+### 7.5 Rename preview and skipped items
+
+`GET /admin/api/preview/:queueId?artist=&title=` runs the same planning step as an approval (known-artist
+spelling, sanitization, the UTF-8 byte cap) and returns
+`{ artist, title, baseName, files: [{ role, currentFilename, newFilename, unchanged }] }`, primary file
+first. It takes no lock, reserves no name, does not read the files and does not report collisions: the
+approval re-checks everything, so a name that looks fine in the preview can still be refused. An
+unusable name answers 400 with the message the approval would give.
+
+`GET /admin/api/skipped` lists `skipped` items with the queue's pagination and search, and
+`POST /admin/api/unskip/:queueId` moves one back to `pending`. The SPA uses the same call for its Undo
+after a skip and for its Skipped page.
+
 ## 8. Provider dedupe feed
 
 `GET /api/tracked/original-names` returns units with `status != missing` (plus `generatedAt`). Each unit
@@ -253,17 +328,40 @@ Because the **original** names are immutable and always included, a curated rena
 the song in search. Because `missing` units are excluded, deleting a file makes it downloadable again
 (as it should).
 
+The original names exist only in the tracker database. A rescan of a lost database records every file
+under its current name, so the pre-curation names of renamed files cannot be recovered without a backup.
+
+When `TRACKER_FEED_TOKEN` is set, `/api/tracked/original-names`, `/api/tracked/lookup` and
+`/api/tracked/by-fingerprint` require `Authorization: Bearer <token>`; providers send it from their
+`MEDIA_TRACKER_TOKEN` setting.
+
 ## 9. Security
 
 - Admin auth: one account, argon2id hash (`m=64 MiB`, `t=3`, `p=4`), HS256 session JWTs in an HttpOnly,
-  SameSite=Strict cookie, 8 h sliding expiry, `Secure` opt-in for TLS terminators.
+  SameSite=Strict cookie scoped to `Path=/admin/api`, `Secure` opt-in for TLS terminators.
+- Sessions are server-side: each JWT carries a `sid` that must still exist in the tracker's in-memory
+  session store, so a valid signature alone is not enough. Logout revokes the session (and clears a
+  cookie that older versions scoped to `/`). The token's idle lifetime (`TRACKER_SESSION_TTL_MS`, 8 h)
+  slides on activity but never past `TRACKER_SESSION_ABSOLUTE_TTL_MS` (default 24 h, or the idle
+  lifetime if that is longer). At most 50 sessions are kept; the oldest is evicted. A restart signs
+  every admin out, which also makes a password change effective immediately.
 - `UNSAFE_ANONYMOUS=true` deliberately bypasses that: every admin request is the synthetic `anonymous`
   admin (no cookie, credentials ignored), and CSRF still applies. It exists for trusted single-user
   networks; the name documents the risk.
 - CSRF: SameSite=Strict **and** `X-Requested-With: XMLHttpRequest` on every mutating admin request.
 - No CORS: the SPA and API are same-origin in production; Vite proxies in development.
-- The provider feed is unauthenticated by design (internal Docker network, filenames only). Do not
-  expose the tracker port publicly without a reverse proxy.
+- Provider feed: with `TRACKER_FEED_TOKEN` (at least 16 characters, no whitespace) the `/api/tracked/*`
+  reads need `Authorization: Bearer <token>`. Both the presented and the configured token are hashed
+  with SHA-256 and compared with `timingSafeEqual`, so neither the content nor the length leaks through
+  timing; a failure answers 401 with `WWW-Authenticate: Bearer`. Without a token the feed stays open
+  and the tracker logs a warning at startup. `/health` never needs the token.
+- Operator actions (scan status, rescans, rename and issue reports) live under `/admin/api` behind the
+  session. The former public `/api/rescan` and `/api/reports/*` answer 410 with the new location.
+- Curation disabled means read-only media: without an admin password hash or `UNSAFE_ANONYMOUS=true`,
+  neither approvals (503) nor auto-approvals rename anything. The scan worker and the approval path
+  share the one `curationEnabled(config)` policy.
+- The Docker image runs as `node`. `/app` is root-owned and read-only for it; only `/media` and `/data`
+  belong to `node`. Production dependencies are installed with `--ignore-scripts`.
 - Admin API errors are JSON and never include SQL or stack traces; 5xx errors are logged server-side.
 
 ## 10. Failure modes and recovery
@@ -271,14 +369,19 @@ the song in search. Because `missing` units are excluded, deleting a file makes 
 | Failure | Behaviour |
 | --- | --- |
 | File deleted after scan | Approval refuses (409); next scan marks the unit missing. |
-| Target filename appears | Approval refuses (409); nothing is renamed. |
-| Rename fails mid-pair | Completed renames are rolled back; queue stays pending with notes. |
-| Process killed mid-pair | One half may remain renamed; next scan reports an incomplete/conflict group. Manual repair. |
+| File edited or replaced after scan (even same size) | Approval refuses (409) because the content fingerprint differs; rescan, then review again. |
+| Folder now resolves outside `MEDIA_ROOT` (for example swapped for a symlink) | Approval refuses (409); nothing is renamed. |
+| Target filename appears | Approval refuses (409), before the rename or when the hard link finds the name taken; nothing is overwritten. |
+| Rename fails mid-pair | Completed renames are rolled back (only files that are still the moved ones, never over a reused name); queue stays pending with notes. |
+| Process killed mid-pair | One half may remain renamed, or a file may keep both names (hard link created, old name not yet removed); next scan reports an incomplete/conflict group. Manual repair. |
 | SQLite write fails after rename | Files are renamed back (best effort), queue notes the error, 500. |
-| Tracker database lost | Rescan rebuilds fingerprints/queue; files already curated are adopted by their current names. |
-| Concurrent approvals | SQLite advisory lock; second request gets 409. |
+| Tracker database lost | A rescan tracks the files under their current names, which become the new "original" names. Pre-curation names, decisions and known artists are lost and every unit is queued again. Restore the `TRACKER_DB_PATH` folder (`/data`) from a backup instead. |
+| Concurrent approvals | SQLite advisory lock per unit; two approvals aiming at the same target name are refused by the in-process reservation. The second request gets 409. |
+| Filesystem without hard links | Check-then-rename, serialized inside the process. |
 | Scanner overlaps an approval | Scanner skips units with a live lock. |
-| Provider cannot reach tracker | Providers fall back to unfiltered search (one warning per cache period). |
+| One file of an approved pair changed | The unit keeps its identity if the match is unambiguous, but goes back to `pending`; otherwise a conflict scan issue. |
+| Tracker restarted | Every admin session ends; admins log in again. |
+| Provider cannot reach tracker, or its token is refused | Providers fall back to unfiltered search (one warning per cache period). |
 
 ## 11. Out of scope / future work
 

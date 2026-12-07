@@ -94,12 +94,12 @@ The tracker has no network tests: `npm test` uses temp media folders and temp SQ
   cross-folder moves.
 - `original_*` columns are immutable; the provider feed always includes them so dedupe survives a
   curated rename, and excludes `missing` units so deleted files become downloadable again.
-- Approvals verify on-disk size, the content fingerprint, regular-file type, file identity, a parent
-  folder that still resolves inside `MEDIA_ROOT`, collisions (including names reserved by other running
-  approvals), other units' paths and an advisory lock before renaming. Renames never replace a name
-  (hard link + unlink, or check-then-rename where links are unsupported); pair renames are
-  sidecar-first with rollback that only touches files whose identity still matches, and case-only
-  renames use a temporary `.tracker-tmp` name.
+- Approvals verify the content fingerprint (size plus first and last chunk), regular-file type, file
+  identity, a parent folder that still resolves inside `MEDIA_ROOT`, collisions (including names
+  reserved by other running approvals), other units' paths and an advisory lock before renaming.
+  Renames never replace a name (hard link + unlink, or check-then-rename where links are
+  unsupported); pair renames are sidecar-first with rollback that only touches files whose identity
+  still matches, and case-only renames use a temporary `.tracker-tmp` name.
 - A changed pair keeps its decision only when the whole unit matches by content; a single-file match
   goes back to pending, and an ambiguous match becomes a conflict.
 - Without `TRACKER_ADMIN_PASSWORD_HASH` + `TRACKER_SESSION_SECRET`, `/admin` answers 503 (unless the
