@@ -67,21 +67,25 @@ describe('end-to-end with real YouTube', () => {
     const [first] = await downloader.search(QUERY, { limit: 1 });
     assert.ok(first !== undefined, 'search returned nothing');
 
-    const destinationPath = path.join(mediaDir, `${first.id}.mp4`);
+    const filename = `${first.id}.mp4`;
     const phases: string[] = [];
 
     const result = await downloader.download(first, {
-      destinationPath,
+      directory: mediaDir,
+      filename,
       signal: new AbortController().signal,
       onProgress: () => undefined,
       onPhase: (phase) => phases.push(phase),
     });
 
-    assert.equal(result.path, destinationPath);
-    assert.equal(await fileExists(destinationPath), true);
+    assert.equal(result.path, path.join(mediaDir, filename));
+    assert.equal(await fileExists(result.path), true);
 
-    const stat = await fs.stat(destinationPath);
+    const stat = await fs.stat(result.path);
     assert.ok(stat.size > 100_000, `expected a real video, got ${stat.size} bytes`);
+
+    const leftovers = (await fs.readdir(mediaDir)).filter((name) => name.startsWith('.karaoke-youtube-'));
+    assert.deepEqual(leftovers, [], 'no staging files are left in MEDIA_ROOT');
   });
 
   it('serves a full fetch through the HTTP API', { skip, timeout: 600_000 }, async () => {

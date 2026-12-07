@@ -28,6 +28,8 @@ const ITEM: SongItem = {
 
 class FakeDownloader implements Downloader {
   readonly queries: string[] = [];
+  /** Where the provider asked each download to be published. */
+  readonly targets: Array<{ directory: string; filename: string }> = [];
 
   async search(query: string): Promise<SongItem[]> {
     this.queries.push(query);
@@ -40,9 +42,11 @@ class FakeDownloader implements Downloader {
   }
 
   async download(_item: SongItem, hooks: DownloadHooks): Promise<{ path: string }> {
+    this.targets.push({ directory: hooks.directory, filename: hooks.filename });
     hooks.onProgress(0.5, 12);
-    await fs.writeFile(hooks.destinationPath, 'fake media');
-    return { path: hooks.destinationPath };
+    const target = path.join(hooks.directory, hooks.filename);
+    await fs.writeFile(target, 'fake media');
+    return { path: target };
   }
 }
 
@@ -59,7 +63,7 @@ class SlowDownloader extends FakeDownloader {
         { once: true },
       );
     });
-    return { path: hooks.destinationPath };
+    return { path: path.join(hooks.directory, hooks.filename) };
   }
 }
 
@@ -281,6 +285,10 @@ describe('Song Provider API', () => {
     assert.ok(last?.path !== undefined);
     assert.equal(path.dirname(last.path), mediaDir);
     assert.equal(await fileExists(last.path), true);
+    assert.deepEqual(downloader.targets.at(-1), {
+      directory: mediaDir,
+      filename: 'Rick Astley - Never Gonna Give You Up.mp4',
+    });
   });
 
   it('returns 404 for an item it never saw', async () => {
@@ -333,6 +341,66 @@ describe('Song Provider API', () => {
     assert.equal(status.status, 200);
     const statusBody = (await status.json()) as { downloads: DownloadState[] };
     assert.ok(statusBody.downloads.length >= 1);
+  });
+});
+
+describe('convenience fetch', () => {
+  let mediaDir: string;
+  let downloader: FakeDownloader;
+  let server: Server;
+  let base: string;
+
+  before(async () => {
+    mediaDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ke-provider-legacy-fetch-'));
+    const config = loadConfig({ MEDIA_ROOT: mediaDir, TMP_DIR: path.join(mediaDir, '.tmp'), LOG_LEVEL: 'silent' });
+    downloader = new FakeDownloader();
+    ({ server, base } = await listen(createApp({ config, downloader }).app));
+  });
+
+  after(async () => {
+    await closeServer(server);
+    await fs.rm(mediaDir, { recursive: true, force: true });
+  });
+
+  const postFetch = (body: Record<string, unknown>): Promise<Response> =>
+    fetch(`${base}/fetch`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+
+  it('rejects destinationPath, which could name an existing library file', async () => {
+    for (const destinationPath of ['Rick Astley - Never Gonna Give You Up.mp4', '../outside.mp4', '']) {
+      const response = await postFetch({ id: VIDEO_ID, destinationPath });
+      assert.equal(response.status, 400, destinationPath);
+      assert.match(response.headers.get('content-type') ?? '', /text\/plain/);
+      assert.match(await response.text(), /destinationPath is no longer supported/);
+    }
+    assert.equal(downloader.targets.length, 0);
+  });
+
+  it('rejects a filename with folders or a non-MP4 extension', async () => {
+    for (const filename of ['nested/song.mp4', '..\\song.mp4', 'x.mkv', 'x.cdg']) {
+      const response = await postFetch({ id: VIDEO_ID, filename });
+      assert.equal(response.status, 400, filename);
+      assert.match(response.headers.get('content-type') ?? '', /text\/plain/);
+      assert.match(await response.text(), /filename/);
+    }
+    assert.equal(downloader.targets.length, 0);
+  });
+
+  it('publishes a plain, sanitized filename inside MEDIA_ROOT', async () => {
+    const response = await postFetch({ id: VIDEO_ID, filename: 'My: Song?.MP4' });
+    assert.equal(response.status, 202);
+
+    const state = await waitFor(async () => {
+      const status = await fetch(`${base}/status?id=${VIDEO_ID}`);
+      const body = (await status.json()) as { downloads: DownloadState[] };
+      return body.downloads.find((download) => download.status === 'complete');
+    });
+
+    assert.deepEqual(downloader.targets, [{ directory: mediaDir, filename: 'My Song.mp4' }]);
+    assert.equal(state.path, path.join(mediaDir, 'My Song.mp4'));
   });
 });
 

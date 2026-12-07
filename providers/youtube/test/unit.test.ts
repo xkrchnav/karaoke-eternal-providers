@@ -13,6 +13,7 @@ import {
   extractVideoId,
   hashApiKey,
   isInside,
+  parseRequestedFilename,
   sanitizeFilenamePart,
 } from '../src/util.js';
 
@@ -87,6 +88,21 @@ describe('filenames', () => {
 
   it('strips trailing dots and spaces (invalid on Windows)', () => {
     assert.equal(sanitizeFilenamePart('Song title. . '), 'Song title');
+  });
+
+  it('turns a client-chosen filename into a sanitized MP4 name', () => {
+    assert.deepEqual(parseRequestedFilename('The Killers - Mr. Brightside'), {
+      filename: 'The Killers - Mr. Brightside.mp4',
+    });
+    assert.deepEqual(parseRequestedFilename('Song 2.0'), { filename: 'Song 2.0.mp4' });
+    assert.deepEqual(parseRequestedFilename('AC.DC.mp4'), { filename: 'AC.DC.mp4' });
+    assert.deepEqual(parseRequestedFilename('.hidden.MP4'), { filename: 'hidden.mp4' });
+  });
+
+  it('rejects filenames that are empty, relative or carry another extension', () => {
+    for (const value of [undefined, 42, '', '   ', '.', '..', '.mp4', 'a/b', 'a\\b', 'AC.DC', 'x.webm']) {
+      assert.ok('error' in parseRequestedFilename(value), String(value));
+    }
   });
 });
 

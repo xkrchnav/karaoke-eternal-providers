@@ -1,6 +1,3 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
-
 import { Router, type NextFunction, type Request, type Response } from 'express';
 
 import { ItemCatalog } from './catalog.js';
@@ -16,9 +13,8 @@ import {
   extractVideoId,
   fileExists,
   hashApiKey,
-  isInside,
+  parseRequestedFilename,
   parseSince,
-  resolveDestinationPath,
   safeEqual,
 } from './util.js';
 
@@ -49,8 +45,11 @@ export interface StartDownloadInput {
   item: SongItem;
   timestamp: number;
   meta?: Record<string, unknown>;
-  /** Only the convenience API sets this; it is always forced inside MEDIA_ROOT. */
-  destinationPath?: string;
+  /**
+   * Preferred file name inside MEDIA_ROOT, already validated as a plain name (convenience API
+   * only). Defaults to `Artist - Title.mp4`; collisions are resolved when the file is published.
+   */
+  filename?: string;
 }
 
 function text(res: Response, status: number, message: string): void {
@@ -193,13 +192,11 @@ export class SongProvider {
       try {
         if (download.phase !== 'queued') return;
 
-        const destination =
-          input.destinationPath ?? (await resolveDestinationPath(this.#config.mediaRoot, input.item));
-
         download.transition('downloading');
 
         const result = await this.#downloader.download(input.item, {
-          destinationPath: destination,
+          directory: this.#config.mediaRoot,
+          filename: input.filename ?? buildFilename(input.item),
           signal: controller.signal,
           onProgress: (progress, eta) => download.setProgress(progress, eta),
           onPhase: (phase) => {
@@ -484,6 +481,18 @@ export class SongProvider {
 
   #legacyFetch = async (req: Request, res: Response): Promise<void> => {
     const body = (req.body ?? {}) as Record<string, unknown>;
+
+    // It used to name an arbitrary (possibly existing) path; publication is now confined to
+    // a fresh file name inside MEDIA_ROOT.
+    if (Object.hasOwn(body, 'destinationPath')) {
+      text(
+        res,
+        400,
+        'destinationPath is no longer supported; send "filename" (a file name inside MEDIA_ROOT, without folders)',
+      );
+      return;
+    }
+
     const rawId = typeof body.id === 'string' ? body.id : typeof body.url === 'string' ? body.url : '';
     const itemId = extractVideoId(rawId);
 
@@ -492,30 +501,27 @@ export class SongProvider {
       return;
     }
 
+    let filename: string | undefined;
+    if (body.filename !== undefined) {
+      const requested = parseRequestedFilename(body.filename);
+      if ('error' in requested) {
+        text(res, 400, requested.error);
+        return;
+      }
+      filename = requested.filename;
+    }
+
     const item = await this.#resolveItem(itemId);
     if (item === null) {
       text(res, 404, 'Unknown or unplayable video');
       return;
     }
 
-    let destinationPath: string | undefined;
-    if (typeof body.destinationPath === 'string' && body.destinationPath.trim() !== '') {
-      const resolved = path.resolve(this.#config.mediaRoot, body.destinationPath);
-      if (!isInside(this.#config.mediaRoot, resolved)) {
-        text(res, 400, 'destinationPath must be inside MEDIA_ROOT');
-        return;
-      }
-
-      const stats = await fs.stat(resolved).catch(() => null);
-      destinationPath = stats?.isDirectory() === true ? path.join(resolved, buildFilename(item)) : resolved;
-      if (path.extname(destinationPath) === '') destinationPath = `${destinationPath}.mp4`;
-    }
-
     const download = await this.startDownload({
       consumerId: req.consumerId,
       item,
       timestamp: typeof body.timestamp === 'number' ? body.timestamp : Date.now(),
-      ...(destinationPath === undefined ? {} : { destinationPath }),
+      ...(filename === undefined ? {} : { filename }),
     });
 
     res.status(202).json(download.toWire());

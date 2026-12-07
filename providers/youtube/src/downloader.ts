@@ -4,8 +4,9 @@ import path from 'node:path';
 
 import type { Config } from './config.js';
 import { createLogger, type Logger } from './logger.js';
+import { candidateFilenames, discardStaged, publishFirstFree, stageFile, type StagedFile } from './publish.js';
 import type { SongItem } from './types.js';
-import { VIDEO_ID_RE, apiTitle, deriveArtist, extractVideoId, fileExists } from './util.js';
+import { VIDEO_ID_RE, apiTitle, deriveArtist, extractVideoId, isInside } from './util.js';
 
 export const SOURCE_NAME = 'YouTube';
 
@@ -32,18 +33,21 @@ export class DownloadCanceledError extends Error {
 }
 
 export interface DownloadHooks {
-  /** Final absolute path the provider advertised as `destinationPath`. */
-  destinationPath: string;
+  /** Library directory the finished file is published into (MEDIA_ROOT). */
+  directory: string;
+  /** Preferred plain file name such as `Artist - Title.mp4`; ` (2)`, ` (3)`, … are used when it is taken. */
+  filename: string;
   signal: AbortSignal;
   /** Fraction in `[0, 1]` plus yt-dlp's ETA in seconds, when known. */
   onProgress: (progress: number, eta?: number) => void;
-  /** Remuxing / moving into place; keeps reporting `downloading` on the wire. */
+  /** Remuxing / publishing; keeps reporting `downloading` on the wire. */
   onPhase: (phase: 'processing') => void;
 }
 
 export interface Downloader {
   search(query: string, options?: { signal?: AbortSignal; limit?: number }): Promise<SongItem[]>;
   probe(id: string, options?: { signal?: AbortSignal }): Promise<SongItem>;
+  /** Resolves with the absolute path the file was actually published to. */
   download(item: SongItem, hooks: DownloadHooks): Promise<{ path: string }>;
 }
 
@@ -163,23 +167,40 @@ function killProcessTree(child: ChildProcess): void {
   timer.unref();
 }
 
-async function moveFile(from: string, to: string): Promise<void> {
-  try {
-    await fs.rename(from, to);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
-    await fs.copyFile(from, to);
-    await fs.unlink(from);
-  }
-}
+/**
+ * Finds the file yt-dlp produced inside the job's private output directory. The printed
+ * `after_move:filepath` is used only when it resolves inside `outputDir` and is a regular file;
+ * otherwise the newest regular media file directly inside `outputDir` is used. Nothing outside
+ * that directory (in particular the media library) is ever returned.
+ */
+export async function locateJobOutput(stdout: string, outputDir: string): Promise<string | null> {
+  const root = await fs.realpath(outputDir).catch(() => null);
+  if (root === null) return null;
 
-async function fsyncFile(file: string): Promise<void> {
-  const handle = await fs.open(file, 'r+');
-  try {
-    await handle.sync();
-  } finally {
-    await handle.close();
+  const printed = stdout
+    .split('\n')
+    .map((line) => stripAnsi(line).trim())
+    .filter((line) => line !== '' && !line.includes(PROGRESS_PREFIX))
+    .filter((line) => line.startsWith('/') || /^[A-Za-z]:[\\/]/.test(line))
+    .reverse()
+    .find((line) => path.isAbsolute(line));
+
+  if (printed !== undefined) {
+    const stats = await fs.lstat(printed).catch(() => null);
+    const resolved = stats?.isFile() === true ? await fs.realpath(printed).catch(() => null) : null;
+    if (resolved !== null && isInside(root, resolved)) return resolved;
   }
+
+  let newest: { file: string; mtimeMs: number } | null = null;
+  for (const name of await fs.readdir(root)) {
+    if (!MEDIA_EXTENSIONS.has(path.extname(name).toLowerCase())) continue;
+    const file = path.join(root, name);
+    const stats = await fs.lstat(file).catch(() => null);
+    if (stats?.isFile() !== true) continue;
+    if (newest === null || stats.mtimeMs > newest.mtimeMs) newest = { file, mtimeMs: stats.mtimeMs };
+  }
+
+  return newest?.file ?? null;
 }
 
 /**
@@ -262,13 +283,17 @@ export class YtDlpDownloader implements Downloader {
   }
 
   async download(item: SongItem, hooks: DownloadHooks): Promise<{ path: string }> {
-    const { destinationPath, signal, onProgress, onPhase } = hooks;
+    const { directory, filename, signal, onProgress, onPhase } = hooks;
 
-    await fs.mkdir(path.dirname(destinationPath), { recursive: true });
+    await fs.mkdir(directory, { recursive: true });
     await fs.mkdir(this.#config.tempDir, { recursive: true });
 
+    // yt-dlp only ever writes inside this private job directory; the library is touched
+    // solely by the no-replace publication at the end.
     const jobTemp = await fs.mkdtemp(path.join(this.#config.tempDir, 'job-'));
-    const destinationDir = path.dirname(destinationPath);
+    const outputDir = path.join(jobTemp, 'out');
+    const workDir = path.join(jobTemp, 'work');
+    let staged: StagedFile | undefined;
 
     let processing = false;
     const markProcessing = (): void => {
@@ -287,9 +312,9 @@ export class YtDlpDownloader implements Downloader {
       '--print',
       'after_move:filepath',
       '--paths',
-      `temp:${jobTemp}`,
+      `temp:${workDir}`,
       '--paths',
-      `home:${destinationDir}`,
+      `home:${outputDir}`,
       '--output',
       '%(id)s.%(ext)s',
       '--format',
@@ -303,6 +328,9 @@ export class YtDlpDownloader implements Downloader {
     ];
 
     try {
+      await fs.mkdir(outputDir);
+      await fs.mkdir(workDir);
+
       const result = await this.#runWithFallback(args, {
         timeoutMs: this.#config.downloadTimeoutMs,
         signal,
@@ -317,28 +345,31 @@ export class YtDlpDownloader implements Downloader {
 
       markProcessing();
 
-      let produced = await this.#locateOutput(result.stdout, destinationDir, jobTemp);
+      let produced = await locateJobOutput(result.stdout, outputDir);
       if (produced === null) throw new YtDlpError('yt-dlp finished but no media file was produced');
 
-      const extension = path.extname(produced).toLowerCase();
-      if (extension !== '.mp4') {
+      if (path.extname(produced).toLowerCase() !== '.mp4') {
         // Convert inside the scratch directory: a half-written file must never appear
         // in the media folder, where Karaoke Eternal's scanner could pick it up.
-        const staging = path.join(jobTemp, `source${extension}`);
-        if (path.resolve(produced) !== path.resolve(staging)) await moveFile(produced, staging);
-
         const converted = path.join(jobTemp, 'converted.mp4');
-        await this.#transcodeToMp4(staging, converted, signal);
+        await this.#transcodeToMp4(produced, converted, signal);
         produced = converted;
       }
 
-      if (path.resolve(produced) !== path.resolve(destinationPath)) {
-        await moveFile(produced, destinationPath);
-      }
-
-      await fsyncFile(destinationPath);
-      return { path: destinationPath };
+      staged = await stageFile(produced, directory);
+      const published = await publishFirstFree(staged, directory, candidateFilenames(filename));
+      return { path: published };
     } finally {
+      // After a successful publication this is a no-op; after a failure it removes our staging file.
+      const leftover = staged;
+      if (leftover !== undefined) {
+        await discardStaged(leftover).catch((error: unknown) => {
+          this.#logger.warn('could not remove a staging file', {
+            path: leftover.path,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        });
+      }
       await fs.rm(jobTemp, { recursive: true, force: true }).catch(() => undefined);
     }
   }
@@ -431,41 +462,6 @@ export class YtDlpDownloader implements Downloader {
       ...(duration === undefined ? {} : { duration }),
       webpageUrl: this.#watchUrl(id),
     };
-  }
-  async #locateOutput(stdout: string, destinationDir: string, jobTemp: string): Promise<string | null> {
-    const printed = stdout
-      .split('\n')
-      .map((line) => stripAnsi(line).trim())
-      .filter((line) => line !== '' && !line.includes(PROGRESS_PREFIX))
-      .filter((line) => line.startsWith('/') || /^[A-Za-z]:[\\/]/.test(line))
-      .reverse()
-      .find((line) => path.isAbsolute(line));
-
-    if (printed !== undefined && (await fileExists(printed))) return printed;
-
-    // Fallback: newest media file in either the final directory or the temp directory.
-    const candidates: string[] = [];
-    for (const directory of [destinationDir, jobTemp]) {
-      let names: string[] = [];
-      try {
-        names = await fs.readdir(directory);
-      } catch {
-        continue;
-      }
-      for (const name of names) {
-        if (!MEDIA_EXTENSIONS.has(path.extname(name).toLowerCase())) continue;
-        const full = path.join(directory, name);
-        const stat = await fs.stat(full).catch(() => null);
-        if (stat?.isFile() === true) candidates.push(full);
-      }
-    }
-
-    const withTimes = await Promise.all(
-      candidates.map(async (file) => ({ file, mtime: (await fs.stat(file)).mtimeMs })),
-    );
-    withTimes.sort((a, b) => b.mtime - a.mtime);
-
-    return withTimes[0]?.file ?? null;
   }
 
   async #transcodeToMp4(source: string, destination: string, signal: AbortSignal): Promise<void> {

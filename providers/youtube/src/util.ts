@@ -142,26 +142,36 @@ export function buildFilename(item: Pick<SongItem, 'artist' | 'title'>, extensio
   return `${sanitizeFilenamePart(item.artist)} - ${sanitizeFilenamePart(item.title)}${extension}`;
 }
 
-/**
- * Picks a free `<mediaRoot>/Artist - Title.mp4`, appending " (2)", " (3)", ... on collision
- * so two different videos of the same song never overwrite each other.
- */
-export async function resolveDestinationPath(mediaRoot: string, item: Pick<SongItem, 'artist' | 'title'>): Promise<string> {
-  const base = buildFilename(item);
-  const stem = base.slice(0, -'.mp4'.length);
+/** A trailing `.ext` of letters and digits; "Mr. Brightside" has none (a space follows the dot). */
+const FILE_EXTENSION_RE = /\.([A-Za-z0-9]{1,10})$/;
 
-  for (let attempt = 1; attempt <= 50; attempt += 1) {
-    const name = attempt === 1 ? base : `${stem} (${attempt}).mp4`;
-    const candidate = path.join(mediaRoot, name);
-    try {
-      await fs.access(candidate);
-    } catch {
-      return candidate;
-    }
+/**
+ * Validates a client-chosen file name (convenience `POST /fetch`): a single file name inside
+ * MEDIA_ROOT, without folders, optionally ending in `.mp4`. Returns the sanitised `<stem>.mp4`.
+ */
+export function parseRequestedFilename(value: unknown): { filename: string } | { error: string } {
+  if (typeof value !== 'string' || value.trim() === '') {
+    return { error: 'filename must be a non-empty string' };
   }
 
-  const fallback = `${stem} (${Date.now()}).mp4`;
-  return path.join(mediaRoot, fallback);
+  const name = value.trim();
+  if (name === '.' || name === '..' || name.includes('/') || name.includes('\\')) {
+    return { error: 'filename must be a file name inside MEDIA_ROOT, without folders' };
+  }
+
+  const isMp4 = /\.mp4$/i.test(name);
+  const stem = isMp4 ? name.slice(0, -'.mp4'.length) : name;
+  if (stem.trim() === '') return { error: 'filename must not be empty' };
+
+  // A dotted suffix only counts as an extension when it has a letter, so "Song 2.0" stays valid.
+  const extension = isMp4 ? undefined : FILE_EXTENSION_RE.exec(name)?.[1];
+  if (extension !== undefined && /[A-Za-z]/.test(extension)) {
+    return {
+      error: `filename must end in .mp4 or have no extension (got ".${extension}"); add ".mp4" if the dot belongs to the name`,
+    };
+  }
+
+  return { filename: `${sanitizeFilenamePart(stem, 180)}.mp4` };
 }
 
 /**

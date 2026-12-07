@@ -6,6 +6,7 @@ import { createApp } from './app.js';
 import { loadConfig } from './config.js';
 import { YtDlpDownloader } from './downloader.js';
 import { createLogger } from './logger.js';
+import { cleanupStaleStaging } from './publish.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -23,6 +24,17 @@ async function main(): Promise<void> {
   const logger = createLogger(config.logLevel);
 
   await fs.mkdir(config.mediaRoot, { recursive: true });
+
+  // Staging files of downloads interrupted by a crash; fresh ones may belong to another instance.
+  try {
+    const removed = await cleanupStaleStaging(config.mediaRoot);
+    if (removed > 0) logger.info('removed stale staging files', { mediaRoot: config.mediaRoot, removed });
+  } catch (error) {
+    logger.warn('could not clean up stale staging files', {
+      mediaRoot: config.mediaRoot,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
 
   const downloader = new YtDlpDownloader(config, logger);
   const { app, provider } = createApp({ config, downloader, logger });
