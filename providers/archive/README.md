@@ -58,8 +58,9 @@ What it does:
   MP3+CDG pairs in memory, and answers searches locally with relevance ranking. Only songs that have
   **both** `.mp3` and `.cdg` are ever returned.
 - **Fetch** — downloads both halves of the pair, verifies the metadata MD5 when archive.org provides
-  one, fsyncs them, and moves them into the library — `.cdg` first, `.mp3` last, so the scanner never
-  sees an MP3 without its lyrics. Only then is `complete` reported, with the `.mp3` path.
+  one, fsyncs them, and publishes them into the library under free names without ever replacing an
+  existing file — `.cdg` first, `.mp3` last, so the scanner never sees an MP3 without its lyrics.
+  Only then is `complete` reported, with the `.mp3` path.
 - **Status** — a per-consumer SSE stream with a state machine
   `queued → downloading → processing → done / error / canceled` (`queued` is `pending` and
   `processing` is still `downloading` on the wire, as the contract requires).
@@ -174,10 +175,10 @@ startup instead of serving a half-configured provider.
 | `PORT` | `3030` | HTTP port. |
 | `HOST` | `0.0.0.0` | Bind address. Use `127.0.0.1` to keep it on loopback. |
 | `PROVIDER_NAME` | `Archive.org Karaoke` | Name shown in `GET /api` and in the Karaoke Eternal provider list. |
-| `API_KEY` | *(none)* | Bearer token clients must send. Without it every request is one anonymous consumer — only for trusted networks. |
+| `API_KEY` | *(none)* | Bearer token clients must send. Without it (and without `API_KEYS`) every request is one anonymous consumer that can start, watch and cancel downloads, and the provider logs a warning at startup. Set it whenever anything other than the Karaoke Eternal server on the same host can reach the port. |
 | `API_KEYS` | *(none)* | Comma-separated alternative to `API_KEY`, for several consumers with separate download state. Both variables are merged and de-duplicated. Keys must not contain whitespace. |
 | `MEDIA_ROOT` | `./media` | Folder Karaoke Eternal has configured as a media folder. Both files are written here and the `.mp3` path is reported. |
-| `TMP_DIR` | `<os tmp>/karaoke-eternal-archive-provider` | Scratch space for in-flight downloads. Keep it outside `MEDIA_ROOT`; put it on the same filesystem to avoid a final copy. |
+| `TMP_DIR` | `<os tmp>/karaoke-eternal-archive-provider` | Scratch space: each download gets a private job folder (`job-*`); folders older than one hour are removed at startup. Finished files are staged inside `MEDIA_ROOT` before they are published, so `TMP_DIR` may be on any filesystem (on the same one as `MEDIA_ROOT` the staging step is a rename instead of a copy). Keep it outside `MEDIA_ROOT`. |
 | `ARCHIVE_URLS` | `https://archive.org/download/ModernRockPopKaraokeCollection1630` | archive.org collections to search, separated by commas or newlines. Each entry may be a `/download/<id>` or `/details/<id>` URL, a `/metadata/<id>` URL, or a bare identifier. `ARCHIVE_URL` is accepted as a singular alias. Duplicates are removed. |
 | `SEARCH_LIMIT` | `25` | Maximum results returned per search (1–100). |
 | `MAX_CONCURRENT_DOWNLOADS` | `2` | Parallel downloads; the rest stay `pending`. |
@@ -190,6 +191,7 @@ startup instead of serving a half-configured provider.
 | `DOWNLOAD_RETRIES` | `2` | Extra attempts for a failed file transfer (0–10); partial data is resumed with a `Range` request. |
 | `ICON_URL` | `https://archive.org/favicon.ico` | Icon shown next to results in Karaoke Eternal's UI. It is loaded by the **browser**, not the server, so it must be reachable from the singer's device. The provider also serves `/public/icons/archive.svg`. |
 | `MEDIA_TRACKER_URL` | *(none)* | Base URL of the optional [media tracker](../../services/media-tracker-service/README.md), e.g. `http://media-tracker:4300`. When set, MP3+G pairs the tracker already has on disk are hidden from search. Empty disables the feature. |
+| `MEDIA_TRACKER_TOKEN` | *(none)* | Sent as `Authorization: Bearer <token>` when the provider reads the tracker's feed (`/api/tracked/original-names`); must equal the tracker's `TRACKER_FEED_TOKEN`. While it is set, the provider does not follow HTTP redirects from the tracker, so the token never reaches another host. Must not contain whitespace. |
 | `MEDIA_TRACKER_TIMEOUT_MS` | `1500` | Hard timeout for one tracker request; a slow tracker never delays a search longer than this. |
 | `MEDIA_TRACKER_CACHE_TTL_MS` | `60000` | How long the tracked-songs feed is cached. A failed refresh is retried (and logged) at most once per period. |
 | `LOG_LEVEL` | `info` | `silent`, `error`, `warn`, `info` or `debug` (JSON lines). |
@@ -216,6 +218,11 @@ the search list and avoids downloading the same karaoke collection twice.
   `MEDIA_TRACKER_TIMEOUT_MS`) or returns a malformed feed, the search continues **unfiltered**, one
   warning is logged per cache period, and the request is retried after the period. A tracker outage
   never breaks searches or downloads.
+- When the tracker has a feed token (`TRACKER_FEED_TOKEN`), set `MEDIA_TRACKER_TOKEN` to the same
+  value. Without it, or with a different value, the tracker answers `401`; the provider treats that
+  like any other tracker failure (the warning shows `HTTP 401` and searches stay unfiltered). With a
+  token set, a redirect from the tracker is refused and counts as a failure as well. In the monorepo
+  stack, one `TRACKER_FEED_TOKEN` in `stack/.env` configures the tracker and both providers.
 - An empty `MEDIA_TRACKER_URL` is the default and changes nothing.
 
 ---
@@ -277,7 +284,7 @@ data: {"id":"v1....","status":"complete","progress":1,"timestamp":1700000000,"ti
              ┌──────────┐   worker free    ┌──────────────┐  verify + move  ┌────────────┐
  create ────▶│  queued  │─────────────────▶│ downloading  │────────────────▶│ processing │
              └────┬─────┘                  └──────┬───────┘                 └─────┬──────┘
-                  │ cancel                        │ cancel / fail                 │ fsync + rename
+                  │ cancel                        │ cancel / fail                 │ fsync + publish
                   ▼                               ▼                               ▼
              ┌──────────┐                   ┌──────────┐                  ┌──────────┐
              │ canceled │                   │ canceled │                  │   done   │
@@ -292,7 +299,8 @@ data: {"id":"v1....","status":"complete","progress":1,"timestamp":1700000000,"ti
 
 On the wire: `queued → pending`, `processing → downloading`, `done → complete`. Progress is
 monotonic and reaches exactly `1` only for `complete`. After `complete` both files have been fsynced
-and moved into place, so the reported `.mp3` path is always readable by Karaoke Eternal.
+and published under their final names, so the reported `.mp3` path is always readable by Karaoke
+Eternal.
 
 ### 5.4 Where files go
 
@@ -303,7 +311,9 @@ and moved into place, so the reported `.mp3` path is always readable by Karaoke 
   `(Remix)` are kept.
 - An artist or title that itself contains `" - "` has it replaced with an en dash (`–`) in the file
   name, so Karaoke Eternal's default parser still sees exactly one delimiter.
-- Collisions get ` (2)`, ` (3)`, … — never overwriting an existing pair.
+- Collisions get ` (2)`, ` (3)`, … ` (50)`, then a timestamped base (`Artist - Title (<ms>)`). A base
+  is used only when both its `.mp3` and `.cdg` names are free, so a lone `.mp3` or `.cdg` also counts
+  as taken. An existing file is never replaced, moved or deleted (see [Downloading](#downloading)).
 - Characters that are illegal on Windows (`<>:"/\|?*`) are stripped; each part is length-limited.
 - The path is reported exactly as the provider sees it, which is why `MEDIA_ROOT` must be mounted at
   the **same path** in both containers (see the Compose file, both use `/mnt/karaoke`).
@@ -343,16 +353,41 @@ stream is incomplete.
 
 ### Downloading
 
-1. The destination pair `Artist - Title.mp3` / `.cdg` is chosen (or an existing pair with the exact
-   expected byte sizes is reused and reported `complete` immediately).
-2. Both files download into `TMP_DIR` with resumable `Range` requests, per-attempt timeouts and up to
-   `DOWNLOAD_RETRIES` extra attempts.
+1. If `Artist - Title.mp3` and `Artist - Title.cdg` are already in the library with the exact byte
+   sizes from the metadata, that pair is reused and reported `complete` immediately, without a
+   transfer.
+2. Both files download into a private job folder in `TMP_DIR` with resumable `Range` requests,
+   per-attempt timeouts and up to `DOWNLOAD_RETRIES` extra attempts.
 3. When archive.org publishes an MD5, the downloaded bytes are hashed and compared; a mismatch is
    retried from scratch.
-4. Both files are fsynced. The `.cdg` is renamed into the library first, then the `.mp3`; on a
-   cross-filesystem `TMP_DIR` the copy is staged as `.part` before the rename.
-5. `complete` is emitted with the `.mp3` path. Any failure removes the files this attempt had already
-   moved, so a failed download never leaves a half song behind.
+4. Both files are fsynced, moved into `MEDIA_ROOT` under random hidden names,
+   `.karaoke-archive-<uuid>.part` (when `TMP_DIR` is on another filesystem they are copied there with
+   an exclusive create instead), and fsynced again. Neither Karaoke Eternal nor the media tracker
+   treats a `.part` file as a song.
+5. The pair is published under the first base whose `.mp3` and `.cdg` names are both free:
+   `Artist - Title`, then ` (2)` … ` (50)`, then a timestamped base. Each file is published with a
+   hard link, which fails instead of replacing an existing entry: the `.cdg` first, the `.mp3` last.
+   If the `.mp3` name turns out to be taken, the `.cdg` is taken back and the next base is tried. On
+   filesystems that cannot hard-link (some SMB/CIFS shares, FAT) the provider checks that a name is
+   free and then renames, with these steps serialized inside the process.
+6. `complete` is emitted with the `.mp3` path. A failure or cancellation takes back only the names
+   that still refer to this job's files (the `.mp3` before the `.cdg`) and removes its staging files,
+   so a failed download never leaves a half song behind and never deletes a file it did not create.
+
+At startup the provider removes job folders in `TMP_DIR` and staging files in `MEDIA_ROOT` that are
+older than one hour. Staging files are matched by their exact name pattern at the top level of
+`MEDIA_ROOT` only; links are never followed and folders are never recursed into.
+
+Known limits of this scheme:
+
+- Without hard links, the check-then-rename fallback can still race with another process that
+  creates the same name at the same moment.
+- Any process that can write the media folder could swap a staged file before it is published. Give
+  write access to the media folder only to services you trust.
+- Two fetches of the same song that run at the same time (for example from two consumers) publish
+  two pairs, the second as ` (2)`. Reuse (step 1) only checks the unsuffixed `Artist - Title` pair,
+  so a song that had to be published as ` (2)` is downloaded again when another consumer fetches it,
+  or when it is fetched after a restart.
 
 ---
 
@@ -368,7 +403,7 @@ npm run test:e2e  # online: real archive.org metadata + a real MP3+G download (~
 - **`test/unit.test.ts`** — archive.org URL/identifier parsing (including dot-segment attacks),
   metadata parsing into MP3+CDG pairs (orphans, nested paths, uppercase extensions, derivatives),
   filename cleaning and the `Artist - Title` round trip, item-id encoding, search tokenization and
-  ranking, configuration parsing/validation, destination collision handling, the download state
+  ranking, configuration parsing/validation, reuse of an existing complete pair, the download state
   machine and per-consumer isolation.
 - **`test/api.test.ts`** — the HTTP contract with a fixture catalog and a fake downloader: discovery,
   NDJSON shape, internal fields kept off the wire, `400` validation, `202` fetch, SSE snapshot and
@@ -377,7 +412,14 @@ npm run test:e2e  # online: real archive.org metadata + a real MP3+G download (~
 - **`test/downloader.test.ts`** — a local HTTP server exercises real transfers: both files land with
   the right sizes, progress is monotonic, transient `503`s are retried, a truncated response resumes
   with `Range`, a bad MD5 fails without publishing files, cancellation leaves the library untouched,
-  and stale job directories are cleaned up.
+  and stale job directories are cleaned up. Publication runs with hard links, without them and with a
+  different inode per link: ` (2)` next to a lone `.mp3` or `.cdg`, two concurrent downloads of one
+  song, planted symlinks, and rollbacks that never remove a file another writer put in place.
+- **`test/publish.test.ts`** — the staging and placement primitives: exclusive copy across
+  filesystems, the serialized no-hard-link fallback, identity checks before anything is moved, taken
+  back or discarded, and stale staging cleanup.
+- **`test/tracker.test.ts`** — the media tracker client against a local HTTP server: normalization,
+  filtering, caching, fallbacks and the feed token (a `401` leaves search unfiltered).
 
 `npm run test:e2e` indexes the default collection, searches a known song, resolves its item id on a
 brand-new catalog, downloads both files (verifying MD5), and finally drives a real fetch through the
@@ -395,9 +437,10 @@ npm run typecheck
 
 ## 8. Production deployment with Docker
 
-The image is a multi-stage build: dependencies → TypeScript build → slim runtime
-(`node:26-bookworm-slim` + `ca-certificates` + `tini`), running as the unprivileged `node` user
-(UID 1000). There is no ffmpeg/yt-dlp because no media processing is involved.
+The image is a multi-stage build: production dependencies (installed with `--ignore-scripts`) →
+TypeScript build → slim runtime (`node:26-bookworm-slim` + `ca-certificates` + `tini`), running as
+the unprivileged `node` user (UID 1000). `/app` is root-owned and read-only for that user. There is
+no ffmpeg/yt-dlp because no media processing is involved.
 
 ```bash
 cp .env.example .env      # optional: set API_KEY, ARCHIVE_URLS, PUID/PGID
@@ -410,7 +453,7 @@ This starts:
 | Service | Host port | Volumes |
 | --- | --- | --- |
 | `karaoke-eternal` (`radrootllc/karaoke-eternal`) | `8080` (`KARAOKE_PORT`) | `./data → /config`, `./media → /mnt/karaoke` |
-| `provider` (this repo) | `3030` (`PROVIDER_PORT`) | `./media → /mnt/karaoke` |
+| `provider` (this repo) | `127.0.0.1:3030` (`PROVIDER_BIND_ADDRESS`, `PROVIDER_PORT`) | `./media → /mnt/karaoke` |
 
 Both folders are bind mounts into the project directory, so the stack keeps its state across
 `docker compose down`, `up`, rebuilds and image updates:
@@ -450,13 +493,20 @@ curl -s -H "Authorization: Bearer $API_KEY" http://127.0.0.1:3030/api/auth/v0 -o
 Notes:
 
 - **File ownership.** The provider runs as `${PUID:-1000}:${PGID:-1000}`. If `./media` is owned by a
-  different user you get `EACCES`; set `PUID`/`PGID` in `.env`, or `chown -R 1000:1000 media`.
+  different user you get `EACCES`; set `PUID`/`PGID` in `.env`, or `chown -R 1000:1000 media`. Any
+  `PUID`/`PGID` works for the scratch folder: `/tmp/karaoke-provider` is sticky and world-writable
+  like `/tmp`, and each job folder in it is private (mode 0700).
 - **First search is slower.** The catalog is indexed in the background at startup; give a large
   collection a few seconds before the first search. `/health` shows the current song count.
 - **Multiple collections.** Add them to `ARCHIVE_URLS` (comma or newline separated). Memory grows
   with the combined number of songs, not with the number of files.
-- **Exposing the provider.** Keep port 3030 on your LAN or set `API_KEY`. The API key travels in a
-  header; over plain `http` it is visible to anyone on the network path.
+- **Exposing the provider.** The Compose file publishes port 3030 on `127.0.0.1` only; Karaoke
+  Eternal reaches the provider over the Compose network, so nothing else needs the host port. To use
+  the provider from another machine, set `PROVIDER_BIND_ADDRESS=0.0.0.0` (or the address of one
+  interface) **and** `API_KEY` in `.env`. Without a key, every client that can reach the port is one
+  shared consumer that can start, watch and cancel downloads, and the provider logs a warning at
+  startup. The API key travels in a header; over plain `http` it is visible to anyone on the network
+  path.
 
 ### Releases, CI and distribution
 
@@ -569,13 +619,16 @@ folder at the same path.
 | `archive.org responded HTTP 429/503` in the log | archive.org is throttling. | Lower `MAX_CONCURRENT_DOWNLOADS`, keep retries enabled, try again later. |
 | `MD5 mismatch` in the log | The file changed on archive.org between metadata fetch and download, or the transfer was corrupted. | The provider retries from scratch. If it persists, reload the index (`CATALOG_TTL_MS`) and retry; archive.org may have replaced the file. |
 | `Checksum`/`Download failed` after a long run | Network instability; partial transfers resume, but the job has a hard timeout. | Raise `DOWNLOAD_TIMEOUT_MS`; retry the song. |
-| The song downloads but Karaoke Eternal shows no lyrics | The `.cdg` is missing or not next to the `.mp3`. | Check `ls media/` for both files with the same base name; the provider moves the `.cdg` first and reports `complete` only when both exist. |
-| A song appears twice in the library | The same title exists with different filenames (different collections/versions) and both were downloaded. | Expected: each fetched pair is a separate library entry. Search deduplicates within one provider search, not across past downloads. |
+| The song downloads but Karaoke Eternal shows no lyrics | The `.cdg` is missing or not next to the `.mp3`. | Check `ls media/` for both files with the same base name; the provider publishes the `.cdg` first and reports `complete` only when both exist. |
+| A song appears twice in the library | The same title exists with different filenames (different collections/versions) and both were downloaded, or two fetches of the same song ran at the same time (for example from two consumers) and the second pair was published as ` (2)`. | Expected: each fetched pair is a separate library entry, and the provider never replaces an existing file. Search deduplicates within one provider search, not across past downloads. |
 | Log says `media tracker unavailable; search results are not filtered` | `MEDIA_TRACKER_URL` points at a stopped/unreachable tracker, or `MEDIA_TRACKER_TIMEOUT_MS` is too low. | Start the `media-tracker` service (`docker compose up -d media-tracker`), or leave `MEDIA_TRACKER_URL` empty to disable filtering. Searches keep working meanwhile. |
-| Songs you already have still appear in search | Tracker is disabled, its feed predates the download, or the artist/title in the tracker do not match. | Check `docker compose logs media-tracker`; the feed refreshes every `MEDIA_TRACKER_CACHE_TTL_MS`. The tracker's `/api/tracked/lookup` endpoint shows what it matched. |
+| The `media tracker unavailable` warning shows `HTTP 401` | The tracker has a `TRACKER_FEED_TOKEN` and the provider sends no token or a different one. | Set `MEDIA_TRACKER_TOKEN` to the tracker's `TRACKER_FEED_TOKEN` and restart the provider. Searches keep working, unfiltered, meanwhile. |
+| Songs you already have still appear in search | Tracker is disabled, its feed predates the download, or the artist/title in the tracker do not match. | Check `docker compose logs media-tracker`; the feed refreshes every `MEDIA_TRACKER_CACHE_TTL_MS`. The tracker's `/api/tracked/lookup` endpoint shows what it matched (send `Authorization: Bearer <TRACKER_FEED_TOKEN>` when the tracker has a feed token). |
 | `404 Unknown item` on a fetch | The item is no longer in the collection, or the provider restarted with a different `ARCHIVE_URLS`. | Search again and pick the current result. |
 | `401 Unauthorized` | `API_KEY` set in the provider but not (or wrongly) in Karaoke Eternal. | Re-enter the key in the provider's **Connection** section; keys cannot contain spaces. |
 | `Bind for 0.0.0.0:8080 failed: port is already allocated` | Another container or program owns host port 8080 (or 3030). | `docker ps --filter publish=8080` to find it, `docker compose down` for old stacks, or run with `KARAOKE_PORT=8081 PROVIDER_PORT=3031 docker compose up -d`. |
+| The provider cannot be reached from another machine | The Compose file publishes the provider on `127.0.0.1` only. Karaoke Eternal in the same Compose project does not need the host port. | Set `PROVIDER_BIND_ADDRESS=0.0.0.0` (or one interface's address) **and** `API_KEY` in `.env`, then `docker compose up -d`. |
+| Hidden `.karaoke-archive-<uuid>.part` files in the media folder | Staging files of downloads that were interrupted (crash or kill) while being published. | Harmless: they are not media files. The provider removes them at its next start once they are older than one hour (log: `removed stale staging files`). |
 | `EACCES: permission denied` writing into `/mnt/karaoke` | UID mismatch between the container and the host folder. | Set `PUID`/`PGID` in `.env` to the owner of `./media`, or `chown -R 1000:1000 media`. |
 | Icons missing in the UI | `ICON_URL` is not reachable from the singer's browser. | Keep the default, or point `ICON_URL` at an `https` URL your browsers can load (the provider also serves `/public/icons/archive.svg`). |
 | Accounts, preferences or the library are gone after a restart | `./data` (or the mounted media folder) was deleted, or the stack now runs from another directory and mounts a different `./data`. | Keep `./data` and the media folder: both are bind mounts that survive `down`, `up`, rebuilds and `down -v`. Restore them from backup if already deleted. |

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import type { RefObject } from 'react';
 
 /** Debounces fast-changing values such as the approved-list search box. */
 export function useDebouncedValue<T>(value: T, delayMs: number): T {
@@ -10,6 +11,31 @@ export function useDebouncedValue<T>(value: T, delayMs: number): T {
   }, [value, delayMs]);
 
   return debounced;
+}
+
+/**
+ * Becomes true once the element has come within `rootMargin` of the viewport
+ * and then stays true. Lets a long list defer per-item requests until an item
+ * is about to be seen; without IntersectionObserver it is true immediately.
+ */
+export function useSeenInViewport(ref: RefObject<Element | null>, rootMargin = '200px'): boolean {
+  const [seen, setSeen] = useState(() => typeof IntersectionObserver === 'undefined');
+
+  useEffect(() => {
+    const element = ref.current;
+    if (seen || element === null) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) setSeen(true);
+      },
+      { rootMargin },
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref, rootMargin, seen]);
+
+  return seen;
 }
 
 /**

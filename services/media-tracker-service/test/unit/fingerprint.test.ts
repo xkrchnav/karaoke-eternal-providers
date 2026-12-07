@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 
 import {
+  fingerprintFromBytes,
   hashFileFingerprint,
   pairUnitFingerprint,
   sha256Hex,
@@ -36,6 +37,14 @@ test('sha256Hex returns lowercase SHA-256 hex for strings and bytes', () => {
   assert.equal(sha256Hex(''), 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
   assert.equal(sha256Hex('abc'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
   assert.equal(sha256Hex(Buffer.from('abc')), sha256Hex('abc'));
+});
+
+test('fingerprintFromBytes matches hashing the same bytes on disk', async (t) => {
+  const dir = await makeTempDir(t);
+  for (const content of [Buffer.from('short'), Buffer.from('a much longer body than two chunks of eight bytes')]) {
+    const absPath = await writeFile(dir, `bytes-${content.length}.mp4`, content);
+    assert.deepEqual(fingerprintFromBytes(content, 8), await hashFileFingerprint(absPath, 8));
+  }
 });
 
 test('small file hashes the whole file once and reuses it for both chunks', async (t) => {

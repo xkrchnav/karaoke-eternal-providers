@@ -31,6 +31,18 @@ updates:
         patterns:
           - '*'
 
+  # yt-dlp and its PO-token plugin, hash-locked in requirements.txt for the image.
+  # YouTube changes often, so the pins should not lag behind.
+  - package-ecosystem: pip
+    directory: /providers/youtube
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      pip-youtube:
+        patterns:
+          - '*'
+
   - package-ecosystem: github-actions
     directory: /
     schedule:

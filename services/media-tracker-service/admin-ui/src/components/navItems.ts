@@ -7,6 +7,7 @@ export interface NavItem {
 export const NAV_ITEMS: readonly NavItem[] = [
   { to: '/queue', label: 'Queue' },
   { to: '/approved', label: 'Approved' },
+  { to: '/skipped', label: 'Skipped' },
   { to: '/issues', label: 'Issues' },
   { to: '/settings', label: 'Settings' },
 ];

@@ -50,6 +50,7 @@ export function ApprovedPage() {
       removeCurationItem(queryClient, queryKeys.approvedRoot, queueId);
       void queryClient.invalidateQueries({ queryKey: queryKeys.approvedRoot });
       void queryClient.invalidateQueries({ queryKey: queryKeys.queueRoot });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.skippedRoot });
     },
     [queryClient],
   );

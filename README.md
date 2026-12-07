@@ -40,6 +40,7 @@ both providers, the tracker and one shared karaoke library.
 - [Why a monorepo](#why-a-monorepo)
 - [Requirements](#requirements)
 - [Quick start](#quick-start)
+- [Security](#security)
 - [Local development](#local-development)
 - [Images, releases and tags](#images-releases-and-tags)
 - [Repository layout](#repository-layout)
@@ -95,6 +96,11 @@ unsafe `UNSAFE_ANONYMOUS=true` for a login-free UI on a trusted network); see
 where you can approve the `{artist} - {title}` filename. Both providers automatically hide songs that
 are already in the library.
 
+Only Karaoke Eternal (port 8080) is reachable from other machines. The providers and the tracker are
+published on `127.0.0.1`; see
+[Expose a provider or the tracker](./stack/README.md#expose-a-provider-or-the-tracker) before opening
+them to the network.
+
 If you want to build everything from source instead of pulling images, use the build override:
 
 ```bash
@@ -104,6 +110,36 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 
 See [`stack/README.md`](./stack/README.md) for ports, existing libraries, the optional PO-token
 sidecar and troubleshooting.
+
+### Upgrading from v0.2.x
+
+- The provider, tracker and PO-token sidecar host ports now listen on `127.0.0.1`. If another machine
+  used them, set `PROVIDER_BIND_ADDRESS` / `MEDIA_TRACKER_BIND_ADDRESS` in `stack/.env` together with
+  `API_KEY`, `TRACKER_FEED_TOKEN` and the admin login.
+- The tracker's public `POST /api/rescan` and `GET /api/reports/*` answer `410`. Use **Rescan library**
+  in the admin UI or the same calls under `/admin/api/` with an admin session.
+- Without an admin login the tracker no longer renames anything, including auto-approved known
+  artists.
+- Admins are signed out once by the upgrade, and after every tracker restart.
+- The YouTube provider's `/fetch` takes a plain `filename` instead of `destinationPath`.
+- Optional: set `TRACKER_FEED_TOKEN` in `stack/.env`; the stack passes it to both providers.
+
+## Security
+
+- **Network.** Only Karaoke Eternal is published on every interface; the providers, the tracker and
+  the sidecar listen on `127.0.0.1` unless you expose them deliberately.
+- **Authentication.** Providers accept a bearer `API_KEY` and log a warning without one. The tracker's
+  provider feed takes a bearer `TRACKER_FEED_TOKEN`. The admin UI uses an argon2id password,
+  revocable server-side sessions with an idle and an absolute lifetime, a `SameSite=Strict` cookie
+  scoped to `/admin/api`, and a CSRF header on every change.
+- **Files.** Providers download into private job folders and publish under a free name; they never
+  overwrite, move or delete an existing library file. The tracker renames only approved files, after
+  checking that they are still the files it fingerprinted, never replaces an existing name and is
+  read-only while its admin UI is disabled. Nothing in this repository opens Karaoke Eternal's
+  database.
+- **Images.** The provider and tracker images run as an unprivileged user with read-only application
+  files. yt-dlp and its plugin are installed from hash-pinned `requirements.txt`, without pip in the
+  final image.
 
 ## Local development
 
@@ -190,7 +226,7 @@ karaoke-eternal-providers/
 ├─ .github/
 │  ├─ workflows/ci.yml        # typecheck + tests + build all projects and images
 │  ├─ workflows/release.yml   # v* tag → both multi-arch images + one GitHub Release
-│  └─ dependabot.yml          # npm per provider, Actions, Docker base images
+│  └─ dependabot.yml          # npm per project, pip (yt-dlp), Actions, Docker base images
 ├─ providers/
 │  ├─ youtube/                # full standalone provider project
 │  └─ archive/                # full standalone provider project

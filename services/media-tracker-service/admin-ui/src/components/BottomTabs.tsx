@@ -15,7 +15,7 @@ export function BottomTabs({
       aria-label="Primary"
       className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur dark:border-slate-800 dark:bg-slate-950/95 md:hidden"
     >
-      <div className={`mx-auto grid max-w-lg ${onLogout === undefined ? 'grid-cols-4' : 'grid-cols-5'}`}>
+      <div className={`mx-auto grid max-w-lg ${onLogout === undefined ? 'grid-cols-5' : 'grid-cols-6'}`}>
         {NAV_ITEMS.map((item) => (
           <NavLink
             key={item.to}

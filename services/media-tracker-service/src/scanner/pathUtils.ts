@@ -28,9 +28,13 @@ export interface ExtensionLists {
   pairedSidecarExts: readonly string[];
 }
 
-/** Converts Windows separators to POSIX ones; leaves POSIX paths untouched. */
-export function toPosixPath(value: string): string {
-  return value.replace(/\\/g, '/');
+/**
+ * Converts native Windows separators to POSIX ones. On POSIX a backslash is a
+ * legal filename character, so it is kept: rewriting it would make the stored
+ * path name a different file than the one that was fingerprinted.
+ */
+export function toPosixPath(value: string, separator: string = path.sep): string {
+  return separator === '\\' ? value.replace(/\\/g, '/') : value;
 }
 
 /**

@@ -96,6 +96,8 @@ export interface TrackableResult {
 export interface TrackedSongsFilterOptions {
   /** Base URL of the tracker; empty/`undefined` disables filtering entirely. */
   baseUrl?: string | undefined;
+  /** Sent as `Authorization: Bearer <token>` when the tracker requires a feed token. */
+  token?: string | undefined;
   timeoutMs: number;
   cacheTtlMs: number;
   logger: Logger;
@@ -186,6 +188,7 @@ function describeError(error: unknown): string {
  */
 export class TrackedSongsFilter {
   readonly #baseUrl: string | undefined;
+  readonly #token: string | undefined;
   readonly #timeoutMs: number;
   readonly #cacheTtlMs: number;
   readonly #logger: Logger;
@@ -200,6 +203,7 @@ export class TrackedSongsFilter {
 
   constructor(options: TrackedSongsFilterOptions) {
     this.#baseUrl = options.baseUrl === undefined || options.baseUrl === '' ? undefined : options.baseUrl.replace(/\/+$/, '');
+    this.#token = options.token === undefined || options.token === '' ? undefined : options.token;
     this.#timeoutMs = options.timeoutMs;
     this.#cacheTtlMs = options.cacheTtlMs;
     this.#logger = options.logger;
@@ -262,8 +266,12 @@ export class TrackedSongsFilter {
 
     try {
       const response = await this.#fetchImpl(url, {
-        headers: { accept: 'application/json' },
-        redirect: 'follow',
+        headers: {
+          accept: 'application/json',
+          ...(this.#token === undefined ? {} : { authorization: `Bearer ${this.#token}` }),
+        },
+        // Never carry the token to wherever a redirect points.
+        redirect: this.#token === undefined ? 'follow' : 'error',
         signal: AbortSignal.timeout(this.#timeoutMs),
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);

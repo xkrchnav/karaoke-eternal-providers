@@ -1,0 +1,13 @@
+# YouTube tooling for the container image, pinned with hashes. The Dockerfile installs
+# exactly these files (`pip install --require-hashes --only-binary=:all:`), so a build is
+# reproducible and a tampered download fails instead of being installed.
+#
+# Dependabot proposes new versions weekly. YouTube changes often: to pick up a newer
+# yt-dlp sooner, bump the version and both hashes (from https://pypi.org/project/yt-dlp/#files)
+# and rebuild the image.
+yt-dlp==2026.12.6 \
+    --hash=sha256:68889fa4cd4a5fc89487cd0c53bb7e33ec1ec8213df249604a6a6bb7adde1992 \
+    --hash=sha256:3001cfa50c0f272c708a4c4b309fbfd0548334ae85b09d5488e338d878c62a75
+bgutil-ytdlp-pot-provider==2.0.2 \
+    --hash=sha256:4f488008d25a715837df79472aad06ea052d20e14ad3a02609bbb0fbd746b8be \
+    --hash=sha256:a127b20c4757edb33f88061afb01220829d1b340638cf638a293065577a000b4

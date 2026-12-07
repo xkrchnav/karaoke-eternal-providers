@@ -31,12 +31,16 @@
     @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-4 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-100 disabled:cursor-not-allowed disabled:opacity-60 dark:focus-visible:ring-offset-slate-950;
   }
 
+  /*
+   * White text needs at least 4.5:1 (WCAG 2.2 AA) at rest and on hover, so the
+   * filled buttons use -700 shades and darken to -800 on hover instead of lightening.
+   */
   .btn-primary {
-    @apply bg-sky-600 text-white hover:bg-sky-500;
+    @apply bg-sky-700 text-white hover:bg-sky-800;
   }
 
   .btn-approve {
-    @apply bg-emerald-600 text-white hover:bg-emerald-500;
+    @apply bg-emerald-700 text-white hover:bg-emerald-800;
   }
 
   .btn-neutral {
@@ -44,7 +48,7 @@
   }
 
   .btn-danger {
-    @apply bg-rose-600 text-white hover:bg-rose-500;
+    @apply bg-rose-700 text-white hover:bg-rose-800;
   }
 
   .btn-icon {

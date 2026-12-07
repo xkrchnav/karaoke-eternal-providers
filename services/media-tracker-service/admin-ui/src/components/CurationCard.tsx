@@ -1,16 +1,29 @@
 import { useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
 
-import { apiPost, errorMessage } from '../api';
+import { ApiError, apiGet, apiPost, errorMessage, renamePreviewQuery } from '../api';
 import { findSimilarArtist, normalizeArtistKey } from '../lib/artistKey';
 import { formatBytes, formatDateTime, formatRelativeTime } from '../lib/format';
-import type { ApproveResult, ArtistSuggestion, CurationDecision, CurationItem } from '../types';
+import { useDebouncedValue, useSeenInViewport } from '../lib/hooks';
+import { queryKeys } from '../queryKeys';
+import type {
+  ApproveResult,
+  ArtistSuggestion,
+  CurationDecision,
+  CurationItem,
+  RenamePreview,
+} from '../types';
 import { ArtistCombobox } from './ArtistCombobox';
 import { InputClearButton } from './InputClearButton';
 import { InlineError } from './State';
 import { Spinner } from './Spinner';
 import { CurationStatusBadge, MediaKindBadge, trackedStatusLabel } from './StatusBadges';
+
+/** What happened to a queue item; the queue offers Undo after a skip. */
+export type CurationOutcome = 'approved' | 'skipped';
+
+const PREVIEW_DEBOUNCE_MS = 300;
 
 function firstNonEmpty(...values: Array<string | null | undefined>): string {
   for (const value of values) {
@@ -25,8 +38,10 @@ function firstNonEmpty(...values: Array<string | null | undefined>): string {
  * The filename block is tap-to-expand on mobile; artist/title are pre-filled
  * from the scan's proposal and submitted as edited. Each field can be cleared
  * with a small "×", and the double-arrow button swaps artist and title for
- * downloads whose filename order is reversed. Both action buttons disable while
- * either mutation is in flight so a double tap cannot approve twice.
+ * downloads whose filename order is reversed. Below the fields, a debounced
+ * server preview shows the exact file name(s) an approval would write; it is
+ * informational only and never blocks Approve. Both action buttons disable
+ * while either mutation is in flight so a double tap cannot approve twice.
  */
 export function CurationCard({
   item,
@@ -35,12 +50,14 @@ export function CurationCard({
   artistSuggestMinChars,
 }: {
   item: CurationItem;
-  onDecided: (queueId: number) => void;
+  onDecided: (item: CurationItem, outcome: CurationOutcome) => void;
   artistSuggestions: readonly ArtistSuggestion[];
   artistSuggestMinChars: number;
 }) {
   const unit = item.unit;
   const isPair = unit.mediaKind === 'pair';
+  const cardRef = useRef<HTMLElement>(null);
+  const nearViewport = useSeenInViewport(cardRef);
 
   const [artist, setArtist] = useState(() =>
     firstNonEmpty(item.proposedArtist, unit.currentArtist, unit.originalArtist),
@@ -58,7 +75,7 @@ export function CurationCard({
     mutationFn: (decision: CurationDecision) =>
       apiPost<ApproveResult>(`/approve/${item.queueId}`, decision),
     onMutate: () => setActionError(null),
-    onSuccess: () => onDecided(item.queueId),
+    onSuccess: () => onDecided(item, 'approved'),
     onError: (error) => setActionError(errorMessage(error)),
     onSettled: () => {
       submitLock.current = false;
@@ -68,7 +85,7 @@ export function CurationCard({
   const skipMutation = useMutation({
     mutationFn: () => apiPost<{ item: CurationItem }>(`/skip/${item.queueId}`),
     onMutate: () => setActionError(null),
-    onSuccess: () => onDecided(item.queueId),
+    onSuccess: () => onDecided(item, 'skipped'),
     onError: (error) => setActionError(errorMessage(error)),
     onSettled: () => {
       submitLock.current = false;
@@ -102,6 +119,37 @@ export function CurationCard({
       : isPair && unit.currentSidecarRelPath === null
         ? 'Approve is disabled because the CDG sidecar is missing. Resolve this on the Issues page first.'
         : null;
+
+  // The preview follows the fields after a short pause. One memoized object is
+  // debounced so a swap changes artist and title together in a single request.
+  const trimmedTitle = title.trim();
+  const previewInput = useMemo(
+    () => ({ artist: trimmedArtist, title: trimmedTitle }),
+    [trimmedArtist, trimmedTitle],
+  );
+  const debouncedPreview = useDebouncedValue(previewInput, PREVIEW_DEBOUNCE_MS);
+  const showPreview = approveBlockReason === null && trimmedArtist !== '' && trimmedTitle !== '';
+
+  const previewQuery = useQuery({
+    queryKey: queryKeys.preview(item.queueId, debouncedPreview.artist, debouncedPreview.title),
+    queryFn: ({ signal }) =>
+      apiGet<RenamePreview>(
+        `/preview/${item.queueId}${renamePreviewQuery(debouncedPreview.artist, debouncedPreview.title)}`,
+        { signal },
+      ),
+    enabled:
+      nearViewport &&
+      approveBlockReason === null &&
+      debouncedPreview.artist !== '' &&
+      debouncedPreview.title !== '',
+    placeholderData: keepPreviousData,
+    retry: false,
+    staleTime: 30_000,
+  });
+
+  const previewSettling =
+    debouncedPreview !== previewInput || previewQuery.isPlaceholderData || previewQuery.isFetching;
+  const previewError = previewQuery.isError ? previewQuery.error : null;
 
   const currentDiffers =
     unit.currentFilename !== unit.originalFilename ||
@@ -151,7 +199,11 @@ export function CurationCard({
   const nothingToSwap = artist.trim() === '' && title.trim() === '';
 
   return (
-    <article className="card p-4 sm:p-5" aria-label={`Review ${unit.originalFilename}`}>
+    <article
+      ref={cardRef}
+      className="card p-4 sm:p-5"
+      aria-label={`Review ${unit.originalFilename}`}
+    >
       <div className="flex flex-wrap items-center gap-2">
         <MediaKindBadge kind={unit.mediaKind} />
         <CurationStatusBadge status={item.status} />
@@ -272,6 +324,60 @@ export function CurationCard({
             </div>
           </div>
         </div>
+
+        {approveBlockReason === null && (
+          <div aria-live="polite" aria-busy={showPreview && previewSettling}>
+            {showPreview &&
+              (previewError !== null ? (
+                previewError instanceof ApiError && previewError.status === 400 ? (
+                  <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
+                    This name cannot be used: {errorMessage(previewError)}
+                  </p>
+                ) : (
+                  <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                    The filename preview is unavailable: {errorMessage(previewError)}
+                  </p>
+                )
+              ) : previewQuery.data !== undefined ? (
+                <div
+                  className={`mt-2 rounded-lg bg-slate-50 px-3 py-2.5 transition-opacity dark:bg-slate-950/50 ${
+                    previewSettling ? 'opacity-60' : ''
+                  }`}
+                >
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    Will be renamed to
+                  </p>
+                  <ul className="mt-1 space-y-1">
+                    {previewQuery.data.files.map((file) => (
+                      <li
+                        key={`${file.role}:${file.currentFilename}`}
+                        className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5"
+                      >
+                        {file.role === 'sidecar' && (
+                          <span className="shrink-0 text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                            CDG
+                          </span>
+                        )}
+                        <span className="min-w-0 break-all font-mono text-xs text-slate-900 dark:text-slate-100">
+                          {file.newFilename}
+                        </span>
+                        {file.unchanged && (
+                          <span className="text-xs text-slate-500 dark:text-slate-400">
+                            (already named like this)
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : (
+                <p className="mt-2 flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                  <Spinner className="h-3 w-3" />
+                  Checking the final filename…
+                </p>
+              ))}
+          </div>
+        )}
 
         {showDuplicateHint && duplicateArtist !== undefined && (
           <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900 dark:border-sky-900 dark:bg-sky-950/60 dark:text-sky-200">

@@ -5,6 +5,7 @@ import { ArchiveCatalog } from './catalog.js';
 import { loadConfig } from './config.js';
 import { ArchiveDownloader, cleanupStaleJobs } from './downloader.js';
 import { createLogger } from './logger.js';
+import { cleanupStaleStaging } from './publish.js';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -15,6 +16,9 @@ async function main(): Promise<void> {
 
   const removed = await cleanupStaleJobs(config.tempDir);
   if (removed > 0) logger.info('removed stale download directories', { count: removed });
+
+  const staleStaging = await cleanupStaleStaging(config.mediaRoot);
+  if (staleStaging > 0) logger.info('removed stale staging files', { count: staleStaging });
 
   const catalog = new ArchiveCatalog(config, { logger });
   const downloader = new ArchiveDownloader(config, logger);
@@ -27,6 +31,12 @@ async function main(): Promise<void> {
       collections: config.archiveIdentifiers,
       authenticated: config.apiKeys.length > 0,
     });
+    if (config.apiKeys.length === 0) {
+      logger.warn(
+        'API_KEY is not set: every client that can reach this port is accepted as one shared consumer ' +
+          'and can start, watch and cancel downloads. Keep the port on a trusted network or set API_KEY.',
+      );
+    }
   });
 
   server.on('error', (error) => {

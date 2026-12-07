@@ -5,11 +5,16 @@ monorepo and the optional **media tracker**, sharing one karaoke library:
 
 | Service | Image | Host port |
 | --- | --- | --- |
-| `karaoke-eternal` | `radrootllc/karaoke-eternal:latest` | `8080` (`KARAOKE_PORT`) |
-| `provider` | `ghcr.io/xkrchnav/karaoke-eternal-youtube-provider:latest` | `3030` (`YOUTUBE_PROVIDER_PORT`) |
-| `provider-archive` | `ghcr.io/xkrchnav/karaoke-eternal-archive-provider:latest` | `3031` (`ARCHIVE_PROVIDER_PORT`) |
-| `media-tracker` | `ghcr.io/xkrchnav/karaoke-eternal-media-tracker:latest` | `4300` (`MEDIA_TRACKER_PORT`) |
-| `pot-provider` | optional `brainicism/bgutil-ytdlp-pot-provider` | `4416` (`POT_PROVIDER_PORT`) |
+| `karaoke-eternal` | `radrootllc/karaoke-eternal:latest` | `8080` (`KARAOKE_PORT`), every interface |
+| `provider` | `ghcr.io/xkrchnav/karaoke-eternal-youtube-provider:latest` | `127.0.0.1:3030` (`YOUTUBE_PROVIDER_PORT`) |
+| `provider-archive` | `ghcr.io/xkrchnav/karaoke-eternal-archive-provider:latest` | `127.0.0.1:3031` (`ARCHIVE_PROVIDER_PORT`) |
+| `media-tracker` | `ghcr.io/xkrchnav/karaoke-eternal-media-tracker:latest` | `127.0.0.1:4300` (`MEDIA_TRACKER_PORT`) |
+| `pot-provider` | optional `brainicism/bgutil-ytdlp-pot-provider` | `127.0.0.1:4416` (`POT_PROVIDER_PORT`) |
+
+Only Karaoke Eternal, which the singers use, is reachable from the network. The providers, the
+tracker and the sidecar are published on `127.0.0.1` for `curl` and the admin UI on this machine;
+Karaoke Eternal and the providers reach them over the Compose network. To reach them from another
+machine, see [Expose a provider or the tracker](#expose-a-provider-or-the-tracker).
 
 Both providers mount the same media folder at `/mnt/karaoke`, and Karaoke Eternal sees that folder at
 the same path — which is what makes the `path` in a provider's `complete` event valid for the server.
@@ -55,12 +60,13 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 
 This overrides the published images with `karaoke-eternal-youtube-provider:local`,
 `karaoke-eternal-archive-provider:local` and `karaoke-eternal-media-tracker:local`. Use this when
-developing or when a published tag is not available yet. Rebuild after changing source:
+developing or when a published tag is not available yet. Rebuild and restart after changing source:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.build.yml build provider provider-archive media-tracker
-docker compose up -d provider provider-archive media-tracker
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build provider provider-archive media-tracker
 ```
+
+Keep both `-f` files on every `up`: a plain `docker compose up -d` uses the published images again.
 
 ---
 
@@ -85,7 +91,8 @@ work without this step, but a finished download is rejected with
 
 Use the **service names**, never `localhost`/`127.0.0.1` — Karaoke Eternal calls the providers from
 inside its own container, where those point at Karaoke Eternal itself. Both providers listen on port
-`3030` *inside* the stack; the host ports (`3030` and `3031`) are only for your browser and `curl`.
+`3030` *inside* the stack; the host ports (`127.0.0.1:3030` and `127.0.0.1:3031`) are only for `curl`
+on this machine.
 
 After adding each provider, open its **Songs** section and tick **Enabled**. Choose **Allow searches
 → Always** (or the “few results” option) for both.
@@ -111,18 +118,23 @@ Everything is optional; [`.env.example`](./.env.example) documents every value.
 | `YOUTUBE_PROVIDER_TAG` | `latest` | YouTube provider image tag (`latest` follows the newest release; pin a version for reproducibility). |
 | `ARCHIVE_PROVIDER_TAG` | `latest` | archive.org provider image tag. |
 | `MEDIA_TRACKER_TAG` | `latest` | Media tracker image tag. |
-| `YOUTUBE_PROVIDER_PORT` | `3030` | Host port for the YouTube provider. |
-| `ARCHIVE_PROVIDER_PORT` | `3031` | Host port for the archive.org provider. |
-| `MEDIA_TRACKER_PORT` | `4300` | Host port for the media tracker API. |
-| `POT_PROVIDER_PORT` | `4416` | Host port for the optional PO-token sidecar. |
-| `KARAOKE_DATA_DIR` | `./data` | Host folder mounted at `/config` (Karaoke Eternal's database). The tracker does not mount it. |
+| `YOUTUBE_PROVIDER_PORT` | `3030` | Host port for the YouTube provider (on `PROVIDER_BIND_ADDRESS`). |
+| `ARCHIVE_PROVIDER_PORT` | `3031` | Host port for the archive.org provider (on `PROVIDER_BIND_ADDRESS`). |
+| `MEDIA_TRACKER_PORT` | `4300` | Host port for the media tracker UI and API (on `MEDIA_TRACKER_BIND_ADDRESS`). |
+| `POT_PROVIDER_PORT` | `4416` | Host port for the optional PO-token sidecar (on `PROVIDER_BIND_ADDRESS`). |
+| `PROVIDER_BIND_ADDRESS` | `127.0.0.1` | Host interface for both provider ports and the sidecar. `0.0.0.0` exposes them to the network; set `API_KEY` then. |
+| `MEDIA_TRACKER_BIND_ADDRESS` | `127.0.0.1` | Host interface for the tracker port. Expose it only with the admin password, `TRACKER_FEED_TOKEN` and ideally TLS. |
+| `KARAOKE_DATA_DIR` | `./data` | Host folder mounted at `/config` (Karaoke Eternal's database). The tracker does not mount it. Keep it next to the media folder, never inside it. |
 | `KARAOKE_MEDIA_DIR` | `./media` | Host folder mounted at `/mnt/karaoke` in all karaoke containers and at `/media` (read-write) in the tracker. |
-| `API_KEY` | *(empty)* | Bearer token sent by Karaoke Eternal to both providers. Use the same value in both provider entries. Empty disables auth — trusted networks only. |
-| `PUID` / `PGID` | `1000` / `1000` | Owner of the media folder; all four containers run as this user. |
+| `API_KEY` | *(empty)* | Bearer token sent by Karaoke Eternal to both providers. Use the same value in both provider entries. Empty disables auth (the providers log a warning): fine while they stay on `127.0.0.1`, required when exposed. |
+| `PUID` / `PGID` | `1000` / `1000` | Owner of the media folder; both providers and the tracker run as this user. With another UID, give the tracker volume to it once (see [Troubleshooting](#troubleshooting)). |
 | `MEDIA_TRACKER_URL` | `http://media-tracker:4300` | Tracker URL used by both providers. Override it if the tracker runs elsewhere; if the URL is unreachable the providers search unfiltered. |
+| `TRACKER_FEED_TOKEN` | *(unset)* | Bearer token for the tracker's provider feed (`/api/tracked/*`), at least 16 characters without spaces. The stack passes the same value to both providers (`MEDIA_TRACKER_TOKEN`). Required when the tracker port is exposed. |
 | `TRACKER_ADMIN_USERNAME` | `admin` | Admin login name. |
-| `TRACKER_ADMIN_PASSWORD_HASH` | *(unset)* | argon2id hash (double the `$` characters in `.env`). Unset ⇒ admin UI disabled; scanning and the provider filter still work. |
+| `TRACKER_ADMIN_PASSWORD_HASH` | *(unset)* | argon2id hash (double the `$` characters in `.env`). Unset ⇒ admin UI disabled and no file is renamed (not even auto-approved); scanning and the provider filter still work. |
 | `TRACKER_SESSION_SECRET` | *(unset)* | Session signing secret, ≥ 32 characters; required with the hash. |
+| `TRACKER_SESSION_TTL_MS` | `28800000` | Admin session idle timeout (8 h). |
+| `TRACKER_SESSION_ABSOLUTE_TTL_MS` | `86400000` | Maximum admin session lifetime, however active (24 h, at least the idle timeout). Restarting the tracker signs every admin out. |
 | `TRACKER_SECURE_COOKIES` | `false` | Set `true` when TLS terminates in front of the tracker. |
 | `UNSAFE_ANONYMOUS` | `false` | **Unsafe.** Skip the admin login: every `/admin` request acts as `anonymous`, credentials are ignored. Trusted networks only. |
 | `AUTO_APPROVE_KNOWN_ARTISTS` | `true` | Auto-approve new files whose parsed artist was approved before. |
@@ -141,6 +153,22 @@ Everything is optional; [`.env.example`](./.env.example) documents every value.
 Provider- and tracker-specific tuning that this file does not list can be passed through by adding it
 to that service's `environment:` block; each project documents its full variable set in its README.
 
+### Expose a provider or the tracker
+
+Keep the loopback defaults unless something on another machine needs the port. Generate each secret
+with, for example, `openssl rand -hex 32`.
+
+- **Providers**, only when Karaoke Eternal runs on another machine: set `PROVIDER_BIND_ADDRESS=0.0.0.0`
+  (or one LAN address) and `API_KEY`, and enter that key in both provider entries in Karaoke Eternal.
+  Without a key, anyone who reaches the port can start, watch and cancel downloads.
+- **Tracker**, for curating from a phone: set `MEDIA_TRACKER_BIND_ADDRESS=0.0.0.0` together with the
+  admin password hash and session secret ([below](#1-enable-the-admin-ui)) and `TRACKER_FEED_TOKEN`.
+  Put TLS in front of it (a reverse proxy such as Caddy or Traefik) and set
+  `TRACKER_SECURE_COOKIES=true`; the password and the session cookie are otherwise sent in clear text.
+  Never expose it with `UNSAFE_ANONYMOUS=true`.
+
+Run `docker compose up -d` after changing `.env` so the containers pick up the new values.
+
 ---
 
 ## Media tracker (optional)
@@ -158,7 +186,8 @@ has two independent jobs:
 The tracker **never opens Karaoke Eternal's database**. It only renames files; Karaoke Eternal picks
 the new names up through its normal library scan, exactly as if an admin had renamed the file by hand.
 That is why no backup of `KARAOKE_DATA_DIR` is required before using it — but back up the media folder
-before a bulk curation session, since renames are real filesystem changes.
+before a bulk curation session, since renames are real filesystem changes, and back up the tracker's
+own volume (see [Data, backup and recovery](#4-data-backup-and-recovery)).
 
 ### 1. Enable the admin UI
 
@@ -198,37 +227,49 @@ curl http://localhost:4300/health
 ```
 
 Open <http://localhost:4300/admin/> and log in. Without the hash the scanner and provider filter still
-run; `/admin` answers `503` with an explanation.
+run, but no file is renamed (not even for known artists); `/admin` answers `503` with an explanation.
 
-If you deliberately want no login (a trusted, single-user LAN), set `UNSAFE_ANONYMOUS=true` in
+If you deliberately want no login (a trusted, single-user machine), set `UNSAFE_ANONYMOUS=true` in
 `stack/.env` instead. Every admin request then acts as `anonymous`, the credentials above are ignored,
-and anyone who can reach port 4300 can rename files. Do not expose that port publicly.
+and anyone who can reach port 4300 can rename files. Keep `MEDIA_TRACKER_BIND_ADDRESS` at its
+`127.0.0.1` default then.
 
 ### 2. Curate new media
 
 The scanner runs on startup and every `SCAN_INTERVAL_MS` (default 5 minutes). For every new unit:
 
 - **Queue** shows the original filename(s), a `single`/`pair` badge and the artist/title parsed from
-  the filename. Correct them and press **Approve**, or **Skip** to leave the file alone.
-- **Approve** renames the file(s) in place (same folder). Both files of a pair always get the same
-  base name; if anything fails, completed renames are rolled back and the item stays pending with the
-  error in its notes.
+  the filename. Correct them — the card shows the exact new file name(s) as you type — and press
+  **Approve**, or **Skip** to leave the file alone (**Undo** brings it straight back).
+- **Approve** renames the file(s) in place (same folder) and never replaces an existing file. It first
+  checks that the files are still the ones the scan fingerprinted. Both files of a pair always get the
+  same base name; if anything fails, completed renames are rolled back and the item stays pending with
+  the error in its notes.
 - **Approved** lists curated items with a search box and **Re-open** (keeps the approved history).
+- **Skipped** lists skipped items with a search box and **Return to queue**.
 - **Issues** lists ambiguous/incomplete groups (a lone `.mp3`, two audio files sharing a `.cdg`, …)
-  and refused units. Approve is disabled until the scan issue is fixed.
+  and refused units, with **Rescan library** and the result of the last scan. Such units cannot be
+  approved until the files are fixed.
 - **Settings** shows auto-approval state and known artists; delete an artist to stop auto-approval.
 
 Auto-approval: when a new unit's parsed artist was approved before and is not blocklisted
 (`AUTO_APPROVE_BLOCKLIST`, default `unknown,various,various artists`), the tracker renames it without
-waiting for a click. A failing auto-approval falls back to the queue with a note.
+waiting for a click. A failing auto-approval falls back to the queue with a note. Like every rename,
+it only happens while the admin UI is enabled.
 
-Trigger a manual scan and inspect state at any time:
+Trigger a manual scan with **Rescan library** on the Issues page. Rescans and the reports are admin
+API calls (the old public `/api/rescan` and `/api/reports/*` answer `410`); a script logs in first
+and keeps the session cookie:
 
 ```bash
-curl -X POST http://localhost:4300/api/rescan
-curl http://localhost:4300/api/reports/renames
-curl http://localhost:4300/api/reports/conflicts
-curl http://localhost:4300/api/reports/incomplete
+curl -c tracker.cookies -H 'Content-Type: application/json' -H 'X-Requested-With: XMLHttpRequest' \
+  -d '{"username":"admin","password":"your admin password"}' http://localhost:4300/admin/api/login
+curl -b tracker.cookies -X POST -H 'X-Requested-With: XMLHttpRequest' http://localhost:4300/admin/api/rescan
+curl -b tracker.cookies http://localhost:4300/admin/api/status
+curl -b tracker.cookies http://localhost:4300/admin/api/reports/renames
+curl -b tracker.cookies http://localhost:4300/admin/api/reports/conflicts
+curl -b tracker.cookies http://localhost:4300/admin/api/reports/incomplete
+rm tracker.cookies
 ```
 
 ### 3. How providers hide tracked songs
@@ -238,21 +279,50 @@ Both providers read `MEDIA_TRACKER_URL` (default `http://media-tracker:4300` ins
 artist/title or saved filename matches a tracked unit is not returned. Units with status `missing`
 (files deleted from disk) do not hide anything, so a deleted song becomes downloadable again.
 
-If the tracker is down, slow or returns garbage, the providers log one warning per cache period and
-keep returning **unfiltered** results — searches and downloads never depend on the tracker. To turn the
-filter off, stop the tracker (`docker compose stop media-tracker`); the providers detect that and run
-unfiltered. When a provider runs standalone, an empty `MEDIA_TRACKER_URL` disables the filter outright.
+When `TRACKER_FEED_TOKEN` is set, the tracker answers feed requests without that bearer token with
+`401`. The stack hands the same value to both providers as `MEDIA_TRACKER_TOKEN`, so nothing else needs
+configuring; recreate the providers after changing it (`docker compose up -d`).
 
-### 4. Data and recovery
+If the tracker is down, slow, refuses the token or returns garbage, the providers log one warning per
+cache period and keep returning **unfiltered** results — searches and downloads never depend on the
+tracker. To turn the filter off, stop the tracker (`docker compose stop media-tracker`); the providers
+detect that and run unfiltered. When a provider runs standalone, an empty `MEDIA_TRACKER_URL` disables
+the filter outright.
+
+### 4. Data, backup and recovery
 
 The tracker's state lives in the `media-tracker-data` volume (`/data/media-tracker.sqlite`). It holds
-fingerprints, the queue, known artists and the rename audit trail — no Karaoke Eternal data. Deleting
-the volume only costs a rescan and re-approval; files already renamed on disk stay as they are.
+fingerprints, the queue, curation decisions, known artists, the rename audit trail and the **original
+file names** — no Karaoke Eternal data. A rescan cannot recreate it: after deleting the volume every
+file returns to the queue, known artists are gone, and a curated file is tracked under its curated name
+only, so the providers no longer recognise it by the name it was downloaded with and may offer it
+again. Back the volume up with the media folder.
 
-Curated names can be reverted by renaming the file back and approving again, or by deleting the
-tracker volume and curating from scratch. Karaoke Eternal will treat the reverted file as a new song
-on its next scan, just like any manual rename; favourites are tied to the song entry, so keep the
-original spelling when stars matter.
+Back up (stop the tracker so the SQLite files are consistent):
+
+```bash
+cd stack
+mkdir -p backups
+docker compose stop media-tracker
+docker compose run --rm --no-deps -v "$PWD/backups:/backup" --entrypoint sh media-tracker \
+  -c 'dir=/backup/media-tracker-$(date +%Y%m%d-%H%M%S) && mkdir "$dir" && cp -a /data/. "$dir"/'
+docker compose start media-tracker
+```
+
+Restore one of those folders:
+
+```bash
+docker compose stop media-tracker
+docker compose run --rm --no-deps -v "$PWD/backups:/backup:ro" --entrypoint sh media-tracker \
+  -c 'rm -f /data/media-tracker.sqlite* && cp -a /backup/media-tracker-20260101-120000/. /data/'
+docker compose start media-tracker
+```
+
+The `backups` folder must be writable by `PUID`/`PGID`.
+
+Curated names can be reverted by renaming the file back and approving again. Karaoke Eternal will treat
+the reverted file as a new song on its next scan, just like any manual rename; favourites are tied to
+the song entry, so keep the original spelling when stars matter.
 
 ---
 
@@ -273,20 +343,20 @@ docker compose logs -f provider-archive
 docker compose logs -f media-tracker
 docker compose logs -f karaoke-eternal
 
-# tracker: manual rescan + reports
-curl -X POST http://localhost:${MEDIA_TRACKER_PORT:-4300}/api/rescan
-curl http://localhost:${MEDIA_TRACKER_PORT:-4300}/api/reports/renames
+# tracker: manual rescan and reports — use "Rescan library" in the admin UI, or the
+# admin API with a session (see "Curate new media" above)
 
 # stop everything (data/ and media/ are bind mounts and survive)
 docker compose down
 ```
 
-**YouTube changes often.** With a local build, rebuild without cache so the latest `yt-dlp` is
-installed:
+**YouTube changes often.** yt-dlp is pinned with hashes in
+[`../providers/youtube/requirements.txt`](../providers/youtube/requirements.txt), so a rebuild alone
+installs the same version again. Pull a newer release image, or with a local build bump the pins (or
+merge Dependabot's weekly update) and rebuild:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.build.yml build --no-cache provider
-docker compose up -d provider
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build provider
 ```
 
 ### Optional: PO token sidecar for YouTube
@@ -309,9 +379,11 @@ Point the two folder variables at the existing locations instead of editing volu
 
 ```dotenv
 KARAOKE_MEDIA_DIR="D:/Karaoke"
-KARAOKE_DATA_DIR="D:/Karaoke/ke-data"
+KARAOKE_DATA_DIR="D:/KaraokeEternal-data"
 ```
 
+Keep the two folders side by side, never one inside the other: the providers and the tracker can
+write everywhere under the media folder, and Karaoke Eternal's database must stay out of their reach.
 Quote paths that contain spaces and keep `/mnt/karaoke` as the container path (it is fixed in the
 compose file). The same host folder is mounted into Karaoke Eternal and both providers, so a file
 written by a provider is immediately visible to the server.
@@ -327,19 +399,23 @@ You can also set `PUID`/`PGID` to the owner of that folder, or `chown -R 1000:10
 | `pull access denied` / `denied` for a provider image | The GHCR package is still private. Make it public, `docker login ghcr.io`, or use the local build override. |
 | `pull access denied` for `karaoke-eternal-media-tracker` | The tracker image is published by the `v0.2.x` releases (newest: `v0.2.3`). If the pull still fails, build it locally with `docker-compose.build.yml`, or set `MEDIA_TRACKER_TAG` to a published version. |
 | `port is already allocated` | Another stack owns 8080/3030/3031/4300. Stop it, or change `KARAOKE_PORT` / `YOUTUBE_PROVIDER_PORT` / `ARCHIVE_PROVIDER_PORT` / `MEDIA_TRACKER_PORT` in `.env`. |
+| A provider or the tracker is unreachable from another machine | They are published on `127.0.0.1` only. See [Expose a provider or the tracker](#expose-a-provider-or-the-tracker). |
 | `container name "/karaoke-eternal" is already in use` | A standalone Karaoke Eternal stack is still running. `docker compose down` there first. |
 | `Provider is unreachable: fetch failed` | The URL must be `http://provider:3030` / `http://provider-archive:3030`. Check from inside Karaoke Eternal: `docker compose exec karaoke-eternal wget -qO- http://provider-archive:3030/api`. |
 | `Downloaded file path is not inside a configured library path` | Add `/mnt/karaoke` under Media Folders and rescan. The files were already downloaded. |
 | Archive provider search returns nothing | `docker compose logs provider-archive` should show `archive collection indexed` within a few seconds. Check `ARCHIVE_URLS`, then archive.org status. |
-| YouTube downloads fail with a bot check | Start the `pot` profile, set `YTDLP_PO_TOKEN_PROVIDER_URL`, rebuild yt-dlp, or use `YTDLP_PROXY`. |
+| YouTube downloads fail with a bot check | Start the `pot` profile, set `YTDLP_PO_TOKEN_PROVIDER_URL`, update yt-dlp (newer release image, or bump `requirements.txt` and rebuild), or use `YTDLP_PROXY`. |
 | `EACCES` writing to `/mnt/karaoke` | `PUID`/`PGID` must match the owner of the host media folder. |
 | Songs download but don't appear | All karaoke services must see the folder at `/mnt/karaoke`; confirm with `docker compose exec karaoke-eternal ls /mnt/karaoke`. |
-| Tracker reports `conflict`/`incomplete` | A pair is missing one half, two audio files share one sidecar, or byte-identical duplicates exist. Fix the files in `media/`, then trigger `POST /api/rescan`. |
-| Tracker logs `media tracker unavailable` in the providers, or songs you already have still appear | The tracker is stopped/cold, or `MEDIA_TRACKER_URL` is typo'd. `docker compose logs media-tracker`, `curl http://localhost:4300/health`; providers keep searching unfiltered until it recovers. The provider feed is cached for 60 s. |
+| Tracker reports `conflict`/`incomplete` | A pair is missing one half, two audio files share one sidecar, or byte-identical duplicates exist. Fix the files in `media/`, then press **Rescan library** (or wait for the next scan). |
+| Tracker logs `media tracker unavailable` in the providers, or songs you already have still appear | The tracker is stopped/cold, `MEDIA_TRACKER_URL` is typo'd, or the providers send no or another `TRACKER_FEED_TOKEN` (the warning then says `HTTP 401`; recreate them with `docker compose up -d`). `docker compose logs media-tracker`, `curl http://localhost:4300/health`; providers keep searching unfiltered until it recovers. The provider feed is cached for 60 s. |
+| `/api/rescan` or `/api/reports/...` answers `410` | Rescans and reports moved to the admin API. Use **Rescan library**, or `/admin/api/rescan` and `/admin/api/reports/...` with an admin session. |
 | `/admin` returns 503 | `TRACKER_ADMIN_PASSWORD_HASH`/`TRACKER_SESSION_SECRET` are unset or the hash was mangled by `$` interpolation in `.env`. Double every `$` and recreate the container. |
-| Tracker restarts with `table rename_events has no column named performed_by` | The image is the old PR #6 build. Rebuild/pull the new tracker image; its first start migrates an existing PR #6 tracker volume automatically. Deleting the `media-tracker-data` volume is also safe if you prefer a clean index. |
-| Tracker container restarts with a permissions error on `/data` or `/media` | `PUID`/`PGID` do not match the owner of the `media-tracker-data` volume / media folder; fix them, or `docker compose down -v` to recreate the volume (the index is rebuilt by the next scan). |
-| Approval says “the file changed since it was scanned” | The file was modified after the last scan. Trigger a rescan and approve again. |
+| Admins are signed out after a tracker restart or update | Expected: sessions live in the tracker's memory. Log in again. |
+| Tracker restarts with `table rename_events has no column named performed_by` | The image is the old PR #6 build. Rebuild/pull the new tracker image; its first start migrates an existing PR #6 tracker volume automatically. Keep the volume: it holds the original names and decisions. |
+| Tracker container restarts with a permissions error on `/data` or `/media` | `PUID`/`PGID` do not match the owner of the media folder or of the `media-tracker-data` volume (created for UID 1000). Fix the media folder's owner, and give the volume to your IDs once: `docker compose run --rm --no-deps --user 0:0 --entrypoint chown media-tracker -R <PUID>:<PGID> /data`. Do not delete the volume (see [Data, backup and recovery](#4-data-backup-and-recovery)). |
+| Approval says “the files changed since the last scan” | The file was modified, replaced or moved after the last scan. Rescan the library and review the item again. |
+| Approval says “a file with the curated name already exists” | Approval never replaces a file. Choose another title, or remove or rename the other file and rescan. |
 
 Logs are JSON lines; the failing upstream error text is included verbatim.
 

@@ -13,9 +13,9 @@ import {
   buildSongBase,
   describeError,
   fileExists,
+  findReusablePair,
   hashApiKey,
   parseSince,
-  resolveSongDestination,
   safeEqual,
 } from './util.js';
 
@@ -134,6 +134,7 @@ export class SongProvider {
       options.tracker ??
       new TrackedSongsFilter({
         baseUrl: options.config.mediaTrackerUrl,
+        token: options.config.mediaTrackerToken,
         timeoutMs: options.config.mediaTrackerTimeoutMs,
         cacheTtlMs: options.config.mediaTrackerCacheTtlMs,
         logger: this.#logger,
@@ -204,21 +205,23 @@ export class SongProvider {
       try {
         if (download.phase !== 'queued') return;
 
-        const destination = await resolveSongDestination(this.#config.mediaRoot, input.item);
+        const reusable = await findReusablePair(this.#config.mediaRoot, input.item);
 
         download.transition('downloading');
 
-        if (destination.reused) {
+        if (reusable !== null) {
           // Already in the library at exactly the expected sizes: report completion without
           // touching the network, so a provider restart does not duplicate an existing song.
           download.setProgress(0.99);
           download.transition('processing');
-          download.transition('done', { path: destination.mp3Path });
+          download.transition('done', { path: reusable.mp3Path });
           return;
         }
 
+        // The downloader claims a free `Artist - Title` (or ` (2)`, …) pair when it publishes.
         const result = await this.#downloader.download(input.item, {
-          destinationPath: destination.mp3Path,
+          directory: this.#config.mediaRoot,
+          baseName: buildSongBase(input.item.artist, input.item.title),
           signal: controller.signal,
           onProgress: (progress, eta) => download.setProgress(progress, eta),
           onPhase: (phase) => {

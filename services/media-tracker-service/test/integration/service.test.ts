@@ -8,6 +8,8 @@ import { createLogger } from '../../src/logger.js';
 import { MediaRootScanner } from '../../src/scanner/scanner.js';
 import { TrackerService } from '../../src/service.js';
 import {
+  CURATION_DISABLED_ENV,
+  CURATION_ENV,
   makeTempDir,
   openTestRepository,
   removeTempDir,
@@ -32,6 +34,7 @@ async function setup(overrides: Record<string, string | undefined> = {}): Promis
   await fs.mkdir(mediaRoot, { recursive: true });
 
   const config = testConfig({
+    ...CURATION_ENV,
     MEDIA_ROOT: mediaRoot,
     TRACKER_DB_PATH: path.join(root, 'tracker.sqlite'),
     ...overrides,
@@ -310,4 +313,153 @@ test('rescanning without changes is idempotent', async (t) => {
   assert.equal(h.repository.countUnits(), 1);
   assert.equal(h.curation.listQueue({}).total, 1);
   assert.equal(h.repository.listRenameEvents(10).length, 0);
+});
+
+test('a scan with curation disabled never renames media, even for known artists', async (t) => {
+  const h = await setup({ ...CURATION_DISABLED_ENV, AUTO_APPROVE_KNOWN_ARTISTS: 'true' });
+  t.after(() => h.cleanup());
+
+  // A retained tracker database still remembers an approved artist.
+  h.repository.recordArtistApproval('artist', 'Artist', new Date().toISOString());
+  await writeMediaFile(h.mediaRoot, 'Artist_-_Song_name.mp3', 'audio content');
+  await writeMediaFile(h.mediaRoot, 'Artist_-_Song_name.cdg', 'lyrics content');
+
+  await scan(h);
+
+  assert.equal(h.curation.listApproved({}).total, 0);
+  assert.equal(h.curation.listQueue({}).total, 1);
+  assert.deepEqual((await fs.readdir(h.mediaRoot)).sort(), ['Artist_-_Song_name.cdg', 'Artist_-_Song_name.mp3']);
+  assert.equal(h.service.getStatus().autoApproveKnownArtists, false);
+  assert.equal(h.service.getOriginalNames().units.length, 1, 'the provider feed keeps working');
+});
+
+test('different media that shares one file with an approved pair does not inherit its approval', async (t) => {
+  const h = await setup();
+  t.after(() => h.cleanup());
+
+  await writeMediaFile(h.mediaRoot, 'a.mp3', 'audio of song A');
+  await writeMediaFile(h.mediaRoot, 'a.cdg', 'shared lyrics');
+  await scan(h);
+  const item = h.curation.listQueue({}).items[0];
+  assert.ok(item !== undefined);
+  await h.curation.approve(item.queueId, { artist: 'Artist', title: 'Song' }, 'admin');
+
+  // A different recording whose sidecar is byte-identical to the approved one.
+  await writeMediaFile(h.mediaRoot, 'b.mp3', 'audio of song B');
+  await writeMediaFile(h.mediaRoot, 'b.cdg', 'shared lyrics');
+  await scan(h);
+
+  const units = h.repository.listUnits();
+  assert.equal(units.length, 1);
+  assert.equal(units[0]?.currentRelPath, 'Artist - Song.mp3');
+  assert.equal(units[0]?.currentSidecarRelPath, 'Artist - Song.cdg');
+  assert.equal(h.repository.getCurationItem(item.queueId)?.status, 'approved');
+
+  const conflicts = h.service.listConflicts().issues;
+  assert.equal(conflicts.length, 1);
+  assert.deepEqual([...(conflicts[0]?.relPaths ?? [])].sort(), ['b.cdg', 'b.mp3']);
+  assert.match(conflicts[0]?.detail ?? '', /identical file with tracked media #/);
+
+  // Removing the copy heals the approved unit without touching its decision.
+  await fs.unlink(path.join(h.mediaRoot, 'b.mp3'));
+  await fs.unlink(path.join(h.mediaRoot, 'b.cdg'));
+  await scan(h);
+  assert.equal(h.repository.listUnits()[0]?.status, 'active');
+  assert.equal(h.repository.getCurationItem(item.queueId)?.status, 'approved');
+});
+
+test('new media that shares a file within one scan is a conflict, not a failed scan', async (t) => {
+  const h = await setup();
+  t.after(() => h.cleanup());
+
+  await writeMediaFile(h.mediaRoot, 'Song.mp3', 'audio of the original');
+  await writeMediaFile(h.mediaRoot, 'Song.cdg', 'shared lyrics');
+  await writeMediaFile(h.mediaRoot, 'Song (remaster).mp3', 'audio of the remaster');
+  await writeMediaFile(h.mediaRoot, 'Song (remaster).cdg', 'shared lyrics');
+
+  const result = await h.service.runScan();
+  assert.equal(result?.error, null);
+  assert.equal(h.repository.listUnits().length, 0, 'neither pair is tracked, so neither can be renamed');
+  assert.equal(h.curation.listQueue({}).total, 0);
+
+  const conflicts = h.service.listConflicts().issues;
+  assert.equal(conflicts.length, 2);
+  const details = conflicts.map((issue) => issue.detail ?? '').sort();
+  assert.match(details[0] ?? '', /identical file with Song \(remaster\)\.mp3;/);
+  assert.match(details[1] ?? '', /identical file with Song\.mp3;/);
+
+  // Replacing the copied sidecar resolves it: both pairs are tracked and queued.
+  await writeMediaFile(h.mediaRoot, 'Song (remaster).cdg', 'remastered lyrics');
+  await scan(h);
+  assert.equal(h.repository.listUnits().length, 2);
+  assert.equal(h.service.listConflicts().issues.length, 0);
+  assert.equal(h.curation.listQueue({}).total, 2);
+});
+
+test('a pair whose sidecar changed keeps its identity but goes back to the queue', async (t) => {
+  const h = await setup();
+  t.after(() => h.cleanup());
+
+  await writeMediaFile(h.mediaRoot, 'old.mp3', 'audio');
+  await writeMediaFile(h.mediaRoot, 'old.cdg', 'first lyrics');
+  await scan(h);
+  const item = h.curation.listQueue({}).items[0];
+  assert.ok(item !== undefined);
+  await h.curation.approve(item.queueId, { artist: 'Artist', title: 'Song' }, 'admin');
+  const approvedUnit = h.repository.listUnits()[0];
+
+  await writeMediaFile(h.mediaRoot, 'Artist - Song.cdg', 'corrected lyrics');
+  await scan(h);
+
+  const units = h.repository.listUnits();
+  assert.equal(units.length, 1);
+  assert.equal(units[0]?.id, approvedUnit?.id);
+  assert.equal(units[0]?.originalFilename, 'old.mp3');
+  assert.notEqual(units[0]?.unitFingerprint, approvedUnit?.unitFingerprint);
+
+  const reviewed = h.repository.getCurationItem(item.queueId);
+  assert.equal(reviewed?.status, 'pending');
+  assert.match(reviewed?.notes ?? '', /files changed after this item was approved/);
+  assert.equal(reviewed?.approvedFilename, 'Artist - Song.mp3', 'approval history is kept');
+});
+
+test('two new pairs that each share a file with one tracked pair are both conflicts', async (t) => {
+  const h = await setup();
+  t.after(() => h.cleanup());
+
+  await writeMediaFile(h.mediaRoot, 'x.mp3', 'audio X');
+  await writeMediaFile(h.mediaRoot, 'x.cdg', 'lyrics X');
+  await scan(h);
+
+  await fs.unlink(path.join(h.mediaRoot, 'x.mp3'));
+  await fs.unlink(path.join(h.mediaRoot, 'x.cdg'));
+  await writeMediaFile(h.mediaRoot, 'b.mp3', 'audio X');
+  await writeMediaFile(h.mediaRoot, 'b.cdg', 'lyrics B');
+  await writeMediaFile(h.mediaRoot, 'c.mp3', 'audio C');
+  await writeMediaFile(h.mediaRoot, 'c.cdg', 'lyrics X');
+  await scan(h);
+
+  const units = h.repository.listUnits();
+  assert.equal(units.length, 1);
+  assert.equal(units[0]?.currentRelPath, 'x.mp3');
+  assert.equal(units[0]?.status, 'conflict');
+  assert.equal(h.service.listConflicts().issues.length, 2);
+});
+
+test('a unit parked as a conflict returns to the queue once it is resolved', async (t) => {
+  const h = await setup();
+  t.after(() => h.cleanup());
+
+  await writeMediaFile(h.mediaRoot, 'first.mp4', 'identical content');
+  await writeMediaFile(h.mediaRoot, 'second.mp4', 'identical content');
+  await scan(h);
+  assert.equal(h.curation.listQueue({}).total, 0);
+
+  await fs.unlink(path.join(h.mediaRoot, 'second.mp4'));
+  await scan(h);
+
+  assert.equal(h.repository.listUnits()[0]?.status, 'active');
+  const queue = h.curation.listQueue({});
+  assert.equal(queue.total, 1);
+  assert.equal(queue.items[0]?.notes, null);
 });

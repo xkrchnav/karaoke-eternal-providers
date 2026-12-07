@@ -22,18 +22,20 @@ test('hashPassword enforces the minimum length', async () => {
 
 test('JWT round-trip verifies the signature and expiry', () => {
   const now = 1_700_000_000_000;
-  const token = signSessionToken(SECRET, 'admin', 60_000, now);
+  const exp = Math.floor((now + 60_000) / 1000);
+  const token = signSessionToken(SECRET, { sub: 'admin', sid: 'session-1', exp }, now);
   const payload = verifySessionToken(SECRET, token, now + 1_000);
 
   assert.equal(payload?.sub, 'admin');
-  assert.equal(payload?.exp, Math.floor((now + 60_000) / 1000));
+  assert.equal(payload?.sid, 'session-1');
+  assert.equal(payload?.exp, exp);
   assert.equal(verifySessionToken(SECRET, token, now + 61_000), null);
   assert.equal(verifySessionToken('y'.repeat(48), token, now), null);
 });
 
 test('JWT rejects tampering, wrong algorithms and garbage', () => {
   const now = 1_700_000_000_000;
-  const token = signSessionToken(SECRET, 'admin', 60_000, now);
+  const token = signSessionToken(SECRET, { sub: 'admin', sid: 'session-1', exp: Math.floor(now / 1000) + 60 }, now);
   const [header, payload, signature] = token.split('.');
   assert.ok(header !== undefined && payload !== undefined && signature !== undefined);
 
@@ -50,7 +52,8 @@ test('JWT rejects tampering, wrong algorithms and garbage', () => {
 
 test('JWT rejects a token issued far in the future', () => {
   const now = 1_700_000_000_000;
-  const token = signSessionToken(SECRET, 'admin', 60_000, now + 5 * 60_000);
+  const issuedAt = now + 5 * 60_000;
+  const token = signSessionToken(SECRET, { sub: 'admin', sid: 'session-1', exp: Math.floor(issuedAt / 1000) + 60 }, issuedAt);
   assert.equal(verifySessionToken(SECRET, token, now), null);
 });
 
@@ -90,6 +93,60 @@ test('AuthService login, session verification and sliding refresh', async () => 
 
   assert.equal(auth.shouldRefresh(good.session, realNow), false);
   assert.equal(auth.shouldRefresh(good.session, good.session.issuedAt * 1000 + 6 * 60_000), true);
+});
+
+function sessionAuth(overrides: Record<string, string> = {}): AuthService {
+  return new AuthService(
+    loadConfig({
+      LOG_LEVEL: 'silent',
+      TRACKER_ADMIN_PASSWORD_HASH: '$argon2id$v=19$m=65536,t=3,p=4$c2FsdHNhbHRzYWx0$aGFzaGhhc2hoYXNoaGFzaA',
+      TRACKER_SESSION_SECRET: SECRET,
+      ...overrides,
+    }),
+  );
+}
+
+test('a revoked session stops working even with a valid signature', () => {
+  const auth = sessionAuth();
+  const now = Date.now();
+  const issued = auth.issueSession('admin', now);
+  const session = auth.verifySession(issued.token, now);
+  assert.ok(session !== null);
+
+  auth.revokeSession(session.sessionId);
+
+  assert.equal(auth.verifySession(issued.token, now), null);
+  assert.equal(auth.refreshSession(session, now), null);
+});
+
+test('sliding refreshes never extend a session past its absolute lifetime', () => {
+  const auth = sessionAuth({ TRACKER_SESSION_TTL_MS: '3600000', TRACKER_SESSION_ABSOLUTE_TTL_MS: '7200000' });
+  const start = Date.now();
+  const issued = auth.issueSession('admin', start);
+  assert.equal(issued.session.absoluteExpiresAt, Math.floor((start + 7_200_000) / 1000));
+
+  // 90 minutes in, an active session is refreshed but capped at the 2 hour limit.
+  const later = start + 90 * 60_000;
+  const session = auth.verifySession(issued.token, start + 30 * 60_000);
+  assert.ok(session !== null);
+  const refreshed = auth.refreshSession(session, later);
+  assert.ok(refreshed !== null);
+  assert.equal(refreshed.session.expiresAt, issued.session.absoluteExpiresAt);
+  assert.equal(auth.shouldRefresh(refreshed.session, later + 10 * 60_000), false);
+
+  assert.equal(auth.verifySession(refreshed.token, start + 7_200_000 + 1_000), null);
+});
+
+test('another tracker process (or a restart) does not accept old sessions', () => {
+  const issued = sessionAuth().issueSession('admin');
+  assert.equal(sessionAuth().verifySession(issued.token), null);
+});
+
+test('the absolute session lifetime cannot be shorter than the idle lifetime', () => {
+  assert.throws(
+    () => sessionAuth({ TRACKER_SESSION_TTL_MS: '7200000', TRACKER_SESSION_ABSOLUTE_TTL_MS: '3600000' }),
+    /TRACKER_SESSION_ABSOLUTE_TTL_MS/,
+  );
 });
 
 test('AuthService is disabled without a configured hash', () => {

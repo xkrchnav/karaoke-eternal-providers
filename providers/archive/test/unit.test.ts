@@ -16,12 +16,12 @@ import {
   cleanSongText,
   decodeItemId,
   encodeItemId,
+  findReusablePair,
   hashApiKey,
   isInside,
   normalizeForSearch,
   parseArchiveIdentifier,
   parseSongName,
-  resolveSongDestination,
   sanitizeArchivePath,
   sanitizeFilenamePart,
   SONG_SEPARATOR,
@@ -388,6 +388,12 @@ describe('configuration', () => {
     assert.throws(() => loadConfig({ MEDIA_TRACKER_URL: 'ftp://tracker:4300' }), /MEDIA_TRACKER_URL/);
     assert.throws(() => loadConfig({ MEDIA_TRACKER_TIMEOUT_MS: '10' }), /MEDIA_TRACKER_TIMEOUT_MS/);
     assert.throws(() => loadConfig({ MEDIA_TRACKER_CACHE_TTL_MS: '0' }), /MEDIA_TRACKER_CACHE_TTL_MS/);
+    assert.throws(() => loadConfig({ MEDIA_TRACKER_TOKEN: 'has space' }), /MEDIA_TRACKER_TOKEN/);
+  });
+
+  it('reads the optional media tracker token', () => {
+    assert.equal(loadConfig({}).mediaTrackerToken, undefined);
+    assert.equal(loadConfig({ MEDIA_TRACKER_TOKEN: ' feed-token ' }).mediaTrackerToken, 'feed-token');
   });
 
   it('parses, normalizes and de-duplicates archive URLs', () => {
@@ -425,7 +431,7 @@ describe('configuration', () => {
   });
 });
 
-describe('destination paths', () => {
+describe('reusable pairs', () => {
   const item = {
     artist: 'Rick Astley',
     title: 'Never Gonna Give You Up',
@@ -440,10 +446,9 @@ describe('destination paths', () => {
       await fs.writeFile(path.join(mediaRoot, 'Rick Astley - Never Gonna Give You Up.mp3'), Buffer.alloc(300));
       await fs.writeFile(path.join(mediaRoot, 'Rick Astley - Never Gonna Give You Up.cdg'), Buffer.alloc(100));
 
-      const destination = await resolveSongDestination(mediaRoot, item);
-      assert.equal(destination.reused, true);
-      assert.equal(path.basename(destination.mp3Path), 'Rick Astley - Never Gonna Give You Up.mp3');
-      assert.equal(path.basename(destination.cdgPath), 'Rick Astley - Never Gonna Give You Up.cdg');
+      const pair = await findReusablePair(mediaRoot, item);
+      assert.equal(pair?.mp3Path, path.join(mediaRoot, 'Rick Astley - Never Gonna Give You Up.mp3'));
+      assert.equal(pair?.cdgPath, path.join(mediaRoot, 'Rick Astley - Never Gonna Give You Up.cdg'));
     } finally {
       await fs.rm(mediaRoot, { recursive: true, force: true });
     }
@@ -454,15 +459,10 @@ describe('destination paths', () => {
 
     try {
       await fs.writeFile(path.join(mediaRoot, 'Rick Astley - Never Gonna Give You Up.mp3'), Buffer.alloc(10));
-
-      const half = await resolveSongDestination(mediaRoot, item);
-      assert.equal(half.reused, false);
-      assert.equal(path.basename(half.mp3Path), 'Rick Astley - Never Gonna Give You Up (2).mp3');
+      assert.equal(await findReusablePair(mediaRoot, item), null);
 
       await fs.writeFile(path.join(mediaRoot, 'Rick Astley - Never Gonna Give You Up.cdg'), Buffer.alloc(100));
-      const mismatched = await resolveSongDestination(mediaRoot, item);
-      assert.equal(mismatched.reused, false);
-      assert.equal(path.basename(mismatched.mp3Path), 'Rick Astley - Never Gonna Give You Up (2).mp3');
+      assert.equal(await findReusablePair(mediaRoot, item), null);
     } finally {
       await fs.rm(mediaRoot, { recursive: true, force: true });
     }

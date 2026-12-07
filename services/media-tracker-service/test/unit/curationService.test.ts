@@ -7,7 +7,7 @@ import { CurationService } from '../../src/curation/curationService.js';
 import type { CurationFileSystem } from '../../src/curation/curationService.js';
 import { AppError } from '../../src/errors.js';
 import { createLogger } from '../../src/logger.js';
-import { openTestRepository, makeTempDir, materializeUnit, removeTempDir, seedUnit, testConfig } from '../helpers.js';
+import { CURATION_DISABLED_ENV, CURATION_ENV, openTestRepository, makeTempDir, materializeUnit, removeTempDir, seedUnit, testConfig } from '../helpers.js';
 import type { Config, TrackerRepository } from '../../src/types.js';
 
 interface Setup {
@@ -28,6 +28,7 @@ async function setup(
   await fs.mkdir(mediaRoot, { recursive: true });
 
   const config = testConfig({
+    ...CURATION_ENV,
     MEDIA_ROOT: mediaRoot,
     TRACKER_DB_PATH: path.join(root, 'tracker.sqlite'),
     ...overrides,
@@ -154,6 +155,52 @@ test('a case-only approval goes through a temporary name', async (t) => {
   assert.equal(s.repository.getUnit(unit.id)?.currentRelPath, 'Artist - Song.mp3');
 });
 
+test('a case-only approval works on a share that gives every spelling its own inode', async (t) => {
+  // Emulates a case-insensitive SMB share mounted with noserverino: looking up
+  // another spelling of an existing name finds that file under a new inode number.
+  const realFs = fs;
+  const s = await setup(
+    {},
+    {
+      async lstat(filePath, options) {
+        const name = path.basename(filePath);
+        const listed = (await realFs.readdir(path.dirname(filePath)).catch(() => [] as string[])).includes(name);
+        const lowerCase = path.join(path.dirname(filePath), name.toLowerCase());
+        if (listed || lowerCase === filePath) return realFs.lstat(filePath, options);
+        const stats = await realFs.lstat(lowerCase, options);
+        return {
+          dev: stats.dev,
+          ino: stats.ino + 1n,
+          size: stats.size,
+          isFile: () => stats.isFile(),
+          isSymbolicLink: () => stats.isSymbolicLink(),
+        };
+      },
+      realpath: (filePath) => realFs.realpath(filePath),
+      rename: (oldPath, newPath) => realFs.rename(oldPath, newPath),
+      unlink: (filePath) => realFs.unlink(filePath),
+      link: (existingPath, newPath) => realFs.link(existingPath, newPath),
+    },
+  );
+  t.after(() => s.cleanup());
+
+  const { unit, trackedMediaId } = seedUnit(s.repository, {
+    mediaKind: 'pair',
+    primaryRelPath: 'artist - song.mp3',
+    primaryContent: 'audio',
+    sidecarRelPath: 'artist - song.cdg',
+    sidecarContent: 'lyrics',
+  });
+  await materializeUnit(s.mediaRoot, s.repository, trackedMediaId);
+  const queue = await s.curation.enqueueNewUnit(unit, 'artist', 'song');
+
+  await s.curation.approve(queue.queueId, { artist: 'Artist', title: 'Song' }, 'admin');
+
+  assert.deepEqual(await listNames(s.mediaRoot), ['Artist - Song.cdg', 'Artist - Song.mp3']);
+  assert.equal(await fs.readFile(path.join(s.mediaRoot, 'Artist - Song.mp3'), 'utf8'), 'audio');
+  assert.equal(s.repository.getUnit(unit.id)?.currentRelPath, 'Artist - Song.mp3');
+});
+
 test('an existing target file rejects the approval without renaming anything', async (t) => {
   const s = await setup();
   t.after(() => s.cleanup());
@@ -252,14 +299,17 @@ test('a live advisory lock rejects a concurrent approval', async (t) => {
 });
 
 test('a failed rename rolls the first file back and keeps the queue pending', async (t) => {
-  let renameCalls = 0;
+  let linkCalls = 0;
   const realFs = fs;
   const failingFs: CurationFileSystem = {
-    lstat: (filePath) => realFs.lstat(filePath),
-    async rename(oldPath, newPath) {
-      renameCalls += 1;
-      if (renameCalls === 2) throw new Error('injected rename failure');
-      await realFs.rename(oldPath, newPath);
+    lstat: (filePath, options) => realFs.lstat(filePath, options),
+    realpath: (filePath) => realFs.realpath(filePath),
+    rename: (oldPath, newPath) => realFs.rename(oldPath, newPath),
+    unlink: (filePath) => realFs.unlink(filePath),
+    async link(existingPath, newPath) {
+      linkCalls += 1;
+      if (linkCalls === 2) throw Object.assign(new Error('injected link failure'), { code: 'EIO' });
+      await realFs.link(existingPath, newPath);
     },
   };
 
@@ -278,14 +328,129 @@ test('a failed rename rolls the first file back and keeps the queue pending', as
 
   await assert.rejects(
     s.curation.approve(queue.queueId, { artist: 'Artist', title: 'New Song' }, 'admin'),
-    (error: unknown) => assertAppError(error, 500, /injected rename failure/),
+    (error: unknown) => assertAppError(error, 500, /injected link failure/),
   );
 
   assert.deepEqual(await listNames(s.mediaRoot), ['old.cdg', 'old.mp3']);
   assert.equal(s.repository.getUnit(unit.id)?.currentRelPath, 'old.mp3');
   const item = s.repository.getCurationItem(queue.queueId);
   assert.equal(item?.status, 'pending');
-  assert.match(item?.notes ?? '', /injected rename failure/);
+  assert.match(item?.notes ?? '', /injected link failure/);
+});
+
+test('an approval refuses files whose content changed since the scan', async (t) => {
+  const s = await setup();
+  t.after(() => s.cleanup());
+
+  const { unit, trackedMediaId } = seedUnit(s.repository, {
+    primaryRelPath: 'old.mp4',
+    primaryContent: 'scanned content',
+  });
+  await materializeUnit(s.mediaRoot, s.repository, trackedMediaId);
+  // Same size, different bytes: a size check alone would not notice.
+  await fs.writeFile(path.join(s.mediaRoot, 'old.mp4'), 'swapped content');
+
+  const queue = await s.curation.enqueueNewUnit(unit, 'Artist', 'Song');
+  await assert.rejects(
+    s.curation.approve(queue.queueId, { artist: 'Artist', title: 'Song' }, 'admin'),
+    (error: unknown) => assertAppError(error, 409, /changed since the last scan/),
+  );
+
+  assert.deepEqual(await listNames(s.mediaRoot), ['old.mp4']);
+  assert.equal(await fs.readFile(path.join(s.mediaRoot, 'old.mp4'), 'utf8'), 'swapped content');
+});
+
+test('two approvals cannot claim the same curated name', async (t) => {
+  const s = await setup();
+  t.after(() => s.cleanup());
+
+  const first = seedUnit(s.repository, { primaryRelPath: 'first.mp4', primaryContent: 'first video' });
+  const second = seedUnit(s.repository, { primaryRelPath: 'second.mp4', primaryContent: 'second video' });
+  await materializeUnit(s.mediaRoot, s.repository, first.trackedMediaId);
+  await materializeUnit(s.mediaRoot, s.repository, second.trackedMediaId);
+  const firstItem = await s.curation.enqueueNewUnit(first.unit, null, null);
+  const secondItem = await s.curation.enqueueNewUnit(second.unit, null, null);
+
+  const results = await Promise.allSettled([
+    s.curation.approve(firstItem.queueId, { artist: 'Artist', title: 'Song' }, 'admin'),
+    s.curation.approve(secondItem.queueId, { artist: 'Artist', title: 'Song' }, 'admin'),
+  ]);
+
+  assert.deepEqual(
+    results.map((result) => result.status).sort(),
+    ['fulfilled', 'rejected'],
+  );
+  const rejected = results.find((result) => result.status === 'rejected');
+  assert.ok(rejected?.status === 'rejected');
+  assertAppError(rejected.reason, 409);
+
+  const names = await listNames(s.mediaRoot);
+  assert.equal(names.length, 2);
+  assert.ok(names.includes('Artist - Song.mp4'));
+  const contents = await Promise.all(names.map((name) => fs.readFile(path.join(s.mediaRoot, name), 'utf8')));
+  assert.deepEqual(contents.sort(), ['first video', 'second video']);
+});
+
+test('a case-only approval never replaces a distinct file that already uses the name', async (t) => {
+  const s = await setup();
+  t.after(() => s.cleanup());
+
+  // Only meaningful on a case-sensitive filesystem, where both spellings can coexist.
+  await fs.writeFile(path.join(s.mediaRoot, 'probe'), '');
+  const caseInsensitive = await fs
+    .access(path.join(s.mediaRoot, 'PROBE'))
+    .then(() => true)
+    .catch(() => false);
+  await fs.unlink(path.join(s.mediaRoot, 'probe'));
+  if (caseInsensitive) {
+    t.skip('the temp filesystem is case-insensitive');
+    return;
+  }
+
+  const { unit, trackedMediaId } = seedUnit(s.repository, {
+    primaryRelPath: 'artist - song.mp3',
+    primaryContent: 'tracked audio',
+  });
+  await materializeUnit(s.mediaRoot, s.repository, trackedMediaId);
+  await fs.writeFile(path.join(s.mediaRoot, 'Artist - Song.mp3'), 'not tracked yet');
+
+  const queue = await s.curation.enqueueNewUnit(unit, 'artist', 'song');
+  await assert.rejects(
+    s.curation.approve(queue.queueId, { artist: 'Artist', title: 'Song' }, 'admin'),
+    (error: unknown) => assertAppError(error, 409, /already exists/),
+  );
+
+  assert.equal(await fs.readFile(path.join(s.mediaRoot, 'artist - song.mp3'), 'utf8'), 'tracked audio');
+  assert.equal(await fs.readFile(path.join(s.mediaRoot, 'Artist - Song.mp3'), 'utf8'), 'not tracked yet');
+});
+
+test('an approval refuses a folder that now resolves outside the media root', async (t) => {
+  const s = await setup();
+  t.after(() => s.cleanup());
+
+  const { unit, trackedMediaId } = seedUnit(s.repository, {
+    primaryRelPath: 'sub/old.mp4',
+    primaryContent: 'video',
+  });
+  await materializeUnit(s.mediaRoot, s.repository, trackedMediaId);
+
+  // Replace the scanned folder with a link to a folder outside the library.
+  const outside = path.join(s.root, 'outside');
+  await fs.rename(path.join(s.mediaRoot, 'sub'), outside);
+  try {
+    await fs.symlink(outside, path.join(s.mediaRoot, 'sub'), process.platform === 'win32' ? 'junction' : 'dir');
+  } catch (error) {
+    t.skip(`cannot create a directory link here: ${error instanceof Error ? error.message : String(error)}`);
+    return;
+  }
+
+  const queue = await s.curation.enqueueNewUnit(unit, 'Artist', 'Song');
+  await assert.rejects(
+    s.curation.approve(queue.queueId, { artist: 'Artist', title: 'Song' }, 'admin'),
+    (error: unknown) => assertAppError(error, 409, /outside the media root/),
+  );
+
+  assert.deepEqual(await listNames(outside), ['old.mp4']);
 });
 
 test('skip, unskip and reopen keep history', async (t) => {
@@ -341,6 +506,31 @@ test('auto-approval renames immediately when the artist is known', async (t) => 
   assert.deepEqual(await listNames(s.mediaRoot), ['Artist - A Song.mp3']);
   assert.equal(s.repository.getUnit(unit.id)?.currentRelPath, 'Artist - A Song.mp3');
   assert.equal(s.repository.findKnownArtistByKey('artist')?.approveCount, 2);
+});
+
+test('known artists never trigger a rename while curation is disabled', async (t) => {
+  const s = await setup({ ...CURATION_DISABLED_ENV, AUTO_APPROVE_KNOWN_ARTISTS: 'true' });
+  t.after(() => s.cleanup());
+
+  // A known artist kept in the database from an earlier admin session.
+  s.repository.recordArtistApproval('artist', 'Artist', new Date().toISOString());
+
+  const { unit, trackedMediaId } = seedUnit(s.repository, {
+    primaryRelPath: 'unknown file.mp3',
+    primaryContent: 'audio',
+  });
+  await materializeUnit(s.mediaRoot, s.repository, trackedMediaId);
+
+  const item = await s.curation.enqueueNewUnit(unit, 'Artist', 'A Song');
+
+  assert.equal(item.status, 'pending');
+  assert.equal(item.autoApprovalReason, null);
+  assert.deepEqual(await listNames(s.mediaRoot), ['unknown file.mp3']);
+  await assert.rejects(
+    s.curation.approve(item.queueId, { artist: 'Artist', title: 'A Song' }, 'admin'),
+    (error: unknown) => assertAppError(error, 503, /curation is disabled/),
+  );
+  assert.deepEqual(await listNames(s.mediaRoot), ['unknown file.mp3']);
 });
 
 test('the auto-approval blocklist keeps a known artist pending', async (t) => {

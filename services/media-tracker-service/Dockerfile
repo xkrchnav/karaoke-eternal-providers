@@ -4,7 +4,7 @@
 FROM node:26-bookworm-slim AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --no-audit --no-fund
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
 # ---- build (server + admin SPA) --------------------------------------------
 FROM node:26-bookworm-slim AS build
@@ -39,8 +39,9 @@ COPY package.json ./
 
 # /media is the karaoke library (curated renames write here); /data is the
 # tracker's own SQLite volume. Admin secrets are supplied at runtime, never baked.
+# The application itself stays root-owned and read-only for the runtime user.
 RUN mkdir -p /media /data \
- && chown -R node:node /app /media /data
+ && chown node:node /media /data
 
 USER node
 EXPOSE 4300

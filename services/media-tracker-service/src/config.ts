@@ -8,7 +8,8 @@
  * There is deliberately no `DRY_RUN`/`ETERNAL_WRITE_ENABLED` pair any more: the
  * tracker never touches the Karaoke Eternal database. The only filesystem writes
  * are curated renames, and those happen only after an admin approval or a
- * known-artist auto-approval.
+ * known-artist auto-approval — and only while curation is enabled (see
+ * `curationEnabled`).
  */
 
 import path from 'node:path';
@@ -28,6 +29,8 @@ export const DEFAULT_PAIRED_AUDIO_EXTS = ['.mp3', '.ogg', '.wav', '.flac', '.m4a
 export const DEFAULT_PAIRED_SIDECAR_EXTS = ['.cdg'];
 export const DEFAULT_ADMIN_USERNAME = 'admin';
 export const DEFAULT_SESSION_TTL_MS = 8 * 60 * 60 * 1_000;
+/** Default hard limit of a session; never shorter than the idle TTL. */
+export const DEFAULT_SESSION_ABSOLUTE_TTL_MS = 24 * 60 * 60 * 1_000;
 export const DEFAULT_SESSION_COOKIE_NAME = 'tracker_session';
 export const DEFAULT_AUTO_APPROVE_BLOCKLIST = 'unknown,various,various artists';
 export const DEFAULT_FILENAME_FORBIDDEN_CHARS = '/\\:*?"<>|';
@@ -39,6 +42,17 @@ export const DEFAULT_FILENAME_MAX_LENGTH = 180;
 export const DEFAULT_ARTIST_SUGGEST_MIN_CHARS = 3;
 /** A session secret shorter than this is rejected when the admin UI is enabled. */
 export const MIN_SESSION_SECRET_LENGTH = 32;
+/** A provider feed token shorter than this is rejected. */
+export const MIN_FEED_TOKEN_LENGTH = 16;
+
+/**
+ * True when someone can curate: an admin account is configured, or the
+ * deliberately unsafe anonymous mode is on. Without it the tracker never
+ * writes to MEDIA_ROOT, not even through auto-approval of known artists.
+ */
+export function curationEnabled(config: Pick<Config, 'adminPasswordHash' | 'unsafeAnonymous'>): boolean {
+  return config.adminPasswordHash !== null || config.unsafeAnonymous;
+}
 
 type Env = Record<string, string | undefined>;
 
@@ -195,6 +209,28 @@ export function loadConfig(env: Env = process.env): Config {
     throw new Error('Invalid FILENAME_FORBIDDEN_CHARS: NUL is not allowed');
   }
 
+  const sessionTtlMs = readInt(env, 'TRACKER_SESSION_TTL_MS', DEFAULT_SESSION_TTL_MS, 60_000, 7 * 24 * 3_600_000);
+  const sessionAbsoluteTtlMs = readInt(
+    env,
+    'TRACKER_SESSION_ABSOLUTE_TTL_MS',
+    Math.max(DEFAULT_SESSION_ABSOLUTE_TTL_MS, sessionTtlMs),
+    60_000,
+    30 * 24 * 3_600_000,
+  );
+  if (sessionAbsoluteTtlMs < sessionTtlMs) {
+    throw new Error(
+      `Invalid TRACKER_SESSION_ABSOLUTE_TTL_MS: must be at least TRACKER_SESSION_TTL_MS (${sessionTtlMs}), ` +
+        `got ${sessionAbsoluteTtlMs}`,
+    );
+  }
+
+  const feedToken = readString(env, 'TRACKER_FEED_TOKEN') ?? null;
+  if (feedToken !== null && (feedToken.length < MIN_FEED_TOKEN_LENGTH || /\s/.test(feedToken))) {
+    throw new Error(
+      `Invalid TRACKER_FEED_TOKEN: use a random value of at least ${MIN_FEED_TOKEN_LENGTH} characters without spaces`,
+    );
+  }
+
   return {
     mediaRoot: path.resolve(readString(env, 'MEDIA_ROOT') ?? DEFAULT_MEDIA_ROOT),
     trackerDbPath: path.resolve(readString(env, 'TRACKER_DB_PATH') ?? DEFAULT_TRACKER_DB_PATH),
@@ -212,9 +248,11 @@ export function loadConfig(env: Env = process.env): Config {
     unsafeAnonymous: readBoolean(env, 'UNSAFE_ANONYMOUS', false),
     adminPasswordHash,
     sessionSecret,
-    sessionTtlMs: readInt(env, 'TRACKER_SESSION_TTL_MS', DEFAULT_SESSION_TTL_MS, 60_000, 7 * 24 * 3_600_000),
+    sessionTtlMs,
+    sessionAbsoluteTtlMs,
     sessionCookieName,
     secureCookies: readBoolean(env, 'TRACKER_SECURE_COOKIES', false),
+    feedToken,
     autoApproveKnownArtists: readBoolean(env, 'AUTO_APPROVE_KNOWN_ARTISTS', true),
     autoApproveBlocklist: readBlocklist(env, 'AUTO_APPROVE_BLOCKLIST'),
     filenameForbiddenChars: forbidden,

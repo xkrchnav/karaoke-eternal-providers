@@ -38,6 +38,8 @@ export interface Config {
   searchTimeoutMs: number;
   /** Optional media-tracker base URL. Empty/absent means already-downloaded filtering is off. */
   mediaTrackerUrl?: string;
+  /** Bearer token for the tracker feed (`TRACKER_FEED_TOKEN` on the tracker side). */
+  mediaTrackerToken?: string;
   /** Hard timeout for one media-tracker request. */
   mediaTrackerTimeoutMs: number;
   /** How long the tracked-songs feed is cached before it is refreshed. */
@@ -109,6 +111,15 @@ function readMediaTrackerUrl(env: Env): string | undefined {
   return raw;
 }
 
+/** Reads the optional bearer token sent to the media tracker's feed. */
+function readMediaTrackerToken(env: Env): string | undefined {
+  const token = readString(env, 'MEDIA_TRACKER_TOKEN');
+  if (token !== undefined && /\s/.test(token)) {
+    throw new Error('Invalid MEDIA_TRACKER_TOKEN: the token must not contain whitespace');
+  }
+  return token;
+}
+
 /**
  * Reads the whole configuration from the environment. Throws on invalid values so the
  * container fails fast instead of serving a half-configured provider.
@@ -141,6 +152,7 @@ export function loadConfig(env: Env = process.env): Config {
     1_000,
     24 * 3_600_000,
   );
+  const mediaTrackerToken = readMediaTrackerToken(env);
 
   const mediaRoot = path.resolve(readString(env, 'MEDIA_ROOT') ?? path.join(process.cwd(), 'media'));
   const tempDir = path.resolve(
@@ -177,6 +189,7 @@ export function loadConfig(env: Env = process.env): Config {
     downloadTimeoutMs,
     searchTimeoutMs,
     ...(mediaTrackerUrl === undefined ? {} : { mediaTrackerUrl }),
+    ...(mediaTrackerToken === undefined ? {} : { mediaTrackerToken }),
     mediaTrackerTimeoutMs,
     mediaTrackerCacheTtlMs,
     logLevel: logLevelRaw,

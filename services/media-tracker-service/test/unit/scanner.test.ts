@@ -88,6 +88,19 @@ test('an empty media root produces an empty outcome', async (t) => {
   assert.equal(messages.filter((entry) => entry.level === 'error').length, 0);
 });
 
+test('a backslash in a POSIX file name stays part of the name', async (t) => {
+  if (path.sep === '\\') {
+    t.skip('Windows file names cannot contain a backslash');
+    return;
+  }
+  const root = await makeMediaRoot(t);
+  await fs.writeFile(path.join(root, 'AC\\DC - Song.mp4'), 'video');
+
+  const outcome = await scan(root, []);
+
+  assert.equal(unitAt(outcome, 0).primaryFile.relPath, 'AC\\DC - Song.mp4');
+});
+
 test('scans a single-file unit with fingerprint, mtime and parsed metadata', async (t) => {
   const root = await makeMediaRoot(t);
   const content = 'video bytes here';

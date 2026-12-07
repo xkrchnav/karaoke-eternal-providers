@@ -277,12 +277,9 @@ export function normalizeForSearch(input: string): string {
     .trim();
 }
 
-export interface SongDestination {
-  base: string;
+export interface ReusablePair {
   mp3Path: string;
   cdgPath: string;
-  /** True when a complete pair with the exact expected sizes is already in the library. */
-  reused: boolean;
 }
 
 async function fileSizeOrNull(candidate: string): Promise<number | null> {
@@ -299,47 +296,24 @@ function matchesExpectedSize(actual: number, expected: number | null): boolean {
 }
 
 /**
- * Picks a free `<mediaRoot>/Artist - Title.mp3` + `.cdg` pair, appending " (2)", " (3)", ... on
- * collision. A complete pair with the expected byte sizes is reused instead of downloaded again,
- * which makes repeat fetches after a provider restart cheap.
+ * Finds `<mediaRoot>/Artist - Title.mp3` + `.cdg` when both are already in the library at exactly the
+ * expected byte sizes, so a repeat fetch after a provider restart is reported complete without a
+ * second transfer. Free names for a new download are claimed by the downloader at publication time.
  */
-export async function resolveSongDestination(
+export async function findReusablePair(
   mediaRoot: string,
   item: Pick<SongItem, 'artist' | 'title' | 'mp3' | 'cdg'>,
-): Promise<SongDestination> {
-  const root = buildSongBase(item.artist, item.title);
+): Promise<ReusablePair | null> {
+  const base = buildSongBase(item.artist, item.title);
+  const mp3Path = path.join(mediaRoot, `${base}.mp3`);
+  const cdgPath = path.join(mediaRoot, `${base}.cdg`);
 
-  for (let attempt = 1; attempt <= 50; attempt += 1) {
-    const base = attempt === 1 ? root : `${root} (${attempt})`;
-    const mp3Path = path.join(mediaRoot, `${base}.mp3`);
-    const cdgPath = path.join(mediaRoot, `${base}.cdg`);
+  const mp3Size = await fileSizeOrNull(mp3Path);
+  const cdgSize = await fileSizeOrNull(cdgPath);
+  if (mp3Size === null || cdgSize === null) return null;
 
-    const mp3Size = await fileSizeOrNull(mp3Path);
-    const cdgSize = await fileSizeOrNull(cdgPath);
-
-    if (mp3Size !== null && cdgSize !== null) {
-      if (
-        attempt === 1 &&
-        matchesExpectedSize(mp3Size, item.mp3.size) &&
-        matchesExpectedSize(cdgSize, item.cdg.size)
-      ) {
-        return { base, mp3Path, cdgPath, reused: true };
-      }
-      continue;
-    }
-
-    if (mp3Size === null && cdgSize === null) {
-      return { base, mp3Path, cdgPath, reused: false };
-    }
-  }
-
-  const base = `${root} (${Date.now()})`;
-  return {
-    base,
-    mp3Path: path.join(mediaRoot, `${base}.mp3`),
-    cdgPath: path.join(mediaRoot, `${base}.cdg`),
-    reused: false,
-  };
+  const complete = matchesExpectedSize(mp3Size, item.mp3.size) && matchesExpectedSize(cdgSize, item.cdg.size);
+  return complete ? { mp3Path, cdgPath } : null;
 }
 
 /**

@@ -13,6 +13,7 @@ import {
   extractVideoId,
   hashApiKey,
   isInside,
+  parseRequestedFilename,
   sanitizeFilenamePart,
 } from '../src/util.js';
 
@@ -88,6 +89,21 @@ describe('filenames', () => {
   it('strips trailing dots and spaces (invalid on Windows)', () => {
     assert.equal(sanitizeFilenamePart('Song title. . '), 'Song title');
   });
+
+  it('turns a client-chosen filename into a sanitized MP4 name', () => {
+    assert.deepEqual(parseRequestedFilename('The Killers - Mr. Brightside'), {
+      filename: 'The Killers - Mr. Brightside.mp4',
+    });
+    assert.deepEqual(parseRequestedFilename('Song 2.0'), { filename: 'Song 2.0.mp4' });
+    assert.deepEqual(parseRequestedFilename('AC.DC.mp4'), { filename: 'AC.DC.mp4' });
+    assert.deepEqual(parseRequestedFilename('.hidden.MP4'), { filename: 'hidden.mp4' });
+  });
+
+  it('rejects filenames that are empty, relative or carry another extension', () => {
+    for (const value of [undefined, 42, '', '   ', '.', '..', '.mp4', 'a/b', 'a\\b', 'AC.DC', 'x.webm']) {
+      assert.ok('error' in parseRequestedFilename(value), String(value));
+    }
+  });
 });
 
 describe('metadata cleanup', () => {
@@ -159,6 +175,12 @@ describe('configuration', () => {
     assert.throws(() => loadConfig({ MEDIA_TRACKER_URL: 'ftp://tracker:4300' }), /MEDIA_TRACKER_URL/);
     assert.throws(() => loadConfig({ MEDIA_TRACKER_TIMEOUT_MS: '10' }), /MEDIA_TRACKER_TIMEOUT_MS/);
     assert.throws(() => loadConfig({ MEDIA_TRACKER_CACHE_TTL_MS: '0' }), /MEDIA_TRACKER_CACHE_TTL_MS/);
+    assert.throws(() => loadConfig({ MEDIA_TRACKER_TOKEN: 'has space' }), /MEDIA_TRACKER_TOKEN/);
+  });
+
+  it('reads the optional media tracker token', () => {
+    assert.equal(loadConfig({}).mediaTrackerToken, undefined);
+    assert.equal(loadConfig({ MEDIA_TRACKER_TOKEN: ' feed-token ' }).mediaTrackerToken, 'feed-token');
   });
 
   it('reads API keys from both variables and de-duplicates them', () => {

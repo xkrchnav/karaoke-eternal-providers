@@ -56,8 +56,8 @@ What it does:
 
 - **Search** — `yt-dlp "ytsearchN:<query>"`, streamed back as NDJSON, one line per result batch.
 - **Fetch** — downloads the best H.264/AAC MP4 (up to `MAX_HEIGHT`), merges video + audio with
-  `ffmpeg`, remuxes non-MP4 containers, moves the result into place atomically and only then
-  reports `complete`.
+  `ffmpeg`, remuxes non-MP4 containers, publishes the result under a free file name without ever
+  replacing an existing library file, and only then reports `complete`.
 - **Status** — a per-consumer SSE stream with a state machine
   `queued → downloading → processing → done / error / canceled` (`queued` is `pending` and
   `processing` is still `downloading` on the wire, as the contract requires).
@@ -74,6 +74,7 @@ What it does:
 | **In-memory state** | Download state lives in the process. A restart forgets in-flight downloads; Karaoke Eternal re-fetches them on its next reconnect, and files already written stay on disk. |
 | **Metadata comes from YouTube** | Titles are cleaned of marketing decoration ("(Official Video)", "[HD]", …), but artist names are whatever yt-dlp reports (usually the channel). Do not expect a perfect music database. |
 | **One file per video** | The same song uploaded twice yields two library entries (`Song.mp4`, `Song (2).mp4`). |
+| **Never replaces a library file** | A finished download is only published under a free name. A video that is already in the library and is fetched again by another consumer (another API key), or after a restart, is therefore saved a second time as `Song (2).mp4`. See [Where files go](#54-where-files-go) for the remaining limits. |
 | **No transcoding by default** | Videos are chosen as H.264/AAC MP4 so browsers can play them directly. Only non-MP4 output is remuxed, and transcoded only if remuxing fails. |
 
 ---
@@ -171,10 +172,10 @@ startup instead of serving a half-configured provider.
 | --- | --- | --- |
 | `PORT` | `3030` | HTTP port. |
 | `HOST` | `0.0.0.0` | Bind address. Use `127.0.0.1` to keep it on loopback. |
-| `API_KEY` | *(none)* | Bearer token clients must send. Without it, **every request is accepted as one anonymous consumer** — only for trusted networks. |
+| `API_KEY` | *(none)* | Bearer token clients must send. Without it (and without `API_KEYS`), **every request is accepted as one anonymous consumer** that can start, watch and cancel downloads, and the provider logs a warning at startup. Set it whenever anything other than the Karaoke Eternal server on the same host can reach the port. |
 | `API_KEYS` | *(none)* | Comma-separated alternative to `API_KEY`, for several consumers with separate download state. Both variables are merged and de-duplicated. Keys must not contain whitespace. |
 | `MEDIA_ROOT` | `./media` | Folder Karaoke Eternal has configured as a media folder. Downloads are written here and reported with this absolute path. |
-| `TMP_DIR` | `<os tmp>/karaoke-eternal-youtube-provider` | Scratch space for yt-dlp fragments and merges. Put it on the same filesystem as `MEDIA_ROOT` to avoid a final copy. |
+| `TMP_DIR` | `<os tmp>/karaoke-eternal-youtube-provider` | Scratch space. Each download gets a private job folder (`job-*`) for yt-dlp's output, fragments and merges. The finished file is staged inside `MEDIA_ROOT` before it is published, so `TMP_DIR` may be on any filesystem (on the same one as `MEDIA_ROOT` the staging step is a rename instead of a copy). Keep it outside `MEDIA_ROOT`. |
 | `YTDLP_PATH` | `yt-dlp` | yt-dlp executable. |
 | `FFMPEG_PATH` | `ffmpeg` | ffmpeg executable (also passed to yt-dlp as `--ffmpeg-location`). |
 | `YTDLP_PROXY` | *(none)* | Proxy passed to yt-dlp, e.g. `http://user:pass@host:8080` or `socks5://host:1080`. |
@@ -188,6 +189,7 @@ startup instead of serving a half-configured provider.
 | `DOWNLOAD_TIMEOUT_MS` | `1200000` (20 min) | Hard limit per download. |
 | `SEARCH_TIMEOUT_MS` | `30000` | Hard limit per search. |
 | `MEDIA_TRACKER_URL` | *(none)* | Base URL of the optional [media tracker](../../services/media-tracker-service/README.md), e.g. `http://media-tracker:4300`. When set, search results the tracker already has on disk are hidden. Empty disables the feature. |
+| `MEDIA_TRACKER_TOKEN` | *(none)* | Sent as `Authorization: Bearer <token>` when the provider reads the tracker's feed (`/api/tracked/original-names`); must equal the tracker's `TRACKER_FEED_TOKEN`. While it is set, the provider does not follow HTTP redirects from the tracker, so the token never reaches another host. Must not contain whitespace. |
 | `MEDIA_TRACKER_TIMEOUT_MS` | `1500` | Hard timeout for one tracker request; a slow tracker never delays a search longer than this. |
 | `MEDIA_TRACKER_CACHE_TTL_MS` | `60000` | How long the tracked-songs feed is cached. A failed refresh is retried (and logged) at most once per period. |
 | `LOG_LEVEL` | `info` | `silent`, `error`, `warn`, `info` or `debug` (JSON lines). |
@@ -211,6 +213,11 @@ already downloaded out of the search list and avoids downloading the same karaok
   `MEDIA_TRACKER_TIMEOUT_MS`) or returns a malformed feed, the search continues **unfiltered**, one
   warning is logged per cache period, and the request is retried after the period. A tracker outage
   never breaks searches or downloads.
+- When the tracker has a feed token (`TRACKER_FEED_TOKEN`), set `MEDIA_TRACKER_TOKEN` to the same
+  value. Without it, or with a different value, the tracker answers `401`; the provider treats that
+  like any other tracker failure (the warning shows `HTTP 401` and searches stay unfiltered). With a
+  token set, a redirect from the tracker is refused and counts as a failure as well. In the monorepo
+  stack, one `TRACKER_FEED_TOKEN` in `stack/.env` configures the tracker and both providers.
 - An empty `MEDIA_TRACKER_URL` is the default and changes nothing.
 
 ---
@@ -259,7 +266,7 @@ data: {"id":"dQw4w9WgXcQ","status":"complete","progress":1,"timestamp":170000000
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/search?q=...&limit=...` | JSON `{query, results}`. |
-| `POST` | `/fetch` | Body `{"id":"<video id or URL>", "destinationPath":"<optional>"}` → `202` + current state. `destinationPath` must stay inside `MEDIA_ROOT`. |
+| `POST` | `/fetch` | Body `{"id":"<video id or URL>", "filename":"<optional>"}` → `202` + current state. `filename` is a plain file name inside `MEDIA_ROOT` (see [Where files go](#54-where-files-go)); `destinationPath` is no longer accepted (`400`). |
 | `POST` | `/fetch/cancel` | Body `{"id":"..."}` → `202` + current state. |
 | `GET` | `/status?id=...` | JSON snapshot of all downloads (or one). `?stream=1` switches to SSE. |
 | `GET` | `/health` | `{"status":"ok"}` for Docker health checks. |
@@ -271,7 +278,7 @@ data: {"id":"dQw4w9WgXcQ","status":"complete","progress":1,"timestamp":170000000
              ┌──────────┐   worker free    ┌──────────────┐  merge/remux  ┌────────────┐
  create ────▶│  queued  │─────────────────▶│ downloading  │──────────────▶│ processing │
              └────┬─────┘                  └──────┬───────┘               └─────┬──────┘
-                  │ cancel                        │ cancel / fail               │ fsync + rename
+                  │ cancel                        │ cancel / fail               │ fsync + publish
                   ▼                               ▼                             ▼
              ┌──────────┐                   ┌──────────┐                  ┌──────────┐
              │ canceled │                   │ canceled │                  │   done   │
@@ -286,15 +293,47 @@ data: {"id":"dQw4w9WgXcQ","status":"complete","progress":1,"timestamp":170000000
 
 On the wire: `queued → pending`, `processing → downloading`, `done → complete`. Progress is
 monotonic and reaches exactly `1` only for `complete`. After `complete` the file has been fsynced and
-renamed into place, so the reported `path` is always readable by Karaoke Eternal.
+published under its final name (see [Where files go](#54-where-files-go)), so the reported `path` is
+always readable by Karaoke Eternal.
 
 ### 5.4 Where files go
 
 - Name: `Artist - Title.mp4`, the format Karaoke Eternal's default metadata parser expects.
-- Collisions get ` (2)`, ` (3)`, … — never overwriting an existing file.
+- Collisions get ` (2)`, ` (3)`, … ` (50)`, then a timestamped name (`Artist - Title (<ms>).mp4`).
+  An existing file, folder or symlink is never replaced, moved or followed.
 - Characters that are illegal on Windows (`<>:"/\|?*`) are stripped; names are length-limited.
+- The convenience `POST /fetch` can choose the name with `filename`: a single file name (no `/` or
+  `\`, not `.` or `..`) that ends in `.mp4` or has no extension, in which case `.mp4` is added. Any
+  other extension, such as `.mkv`, is rejected; a dot followed only by digits (`Song 2.0`) is part of
+  the name. The name is sanitised like a generated one (at most 180 characters before `.mp4`) and
+  collisions get ` (2)`, … as above. Invalid names, and any request that still sends
+  `destinationPath`, get `400`.
 - The path is reported exactly as the provider sees it, which is why `MEDIA_ROOT` must be mounted at
   the **same path** in both containers (see the Compose file, both use `/mnt/karaoke`).
+
+How a finished download reaches the library:
+
+1. yt-dlp and ffmpeg work only inside a private job folder in `TMP_DIR` (`job-*/out` for yt-dlp's
+   output, `job-*/work` for its temporary files). The provider takes the result from that output
+   folder only, never from `MEDIA_ROOT`.
+2. The file is moved into `MEDIA_ROOT` under a random hidden name, `.karaoke-youtube-<uuid>.part`
+   (when `TMP_DIR` is on another filesystem it is copied there with an exclusive create instead), and
+   fsynced. Neither Karaoke Eternal nor the media tracker treats a `.part` file as a song.
+3. It is published under the final name with a hard link, which fails instead of replacing an
+   existing entry, and the staging name is removed. On filesystems that cannot hard-link (some
+   SMB/CIFS shares, FAT) the provider checks that the name is free and then renames, with these steps
+   serialized inside the process.
+4. A crash can leave a staging file behind. At startup the provider removes staging files older than
+   one hour: only names that match the staging pattern exactly, only at the top level of
+   `MEDIA_ROOT`, never following links or recursing into folders.
+
+Known limits of this scheme:
+
+- Without hard links, the check-then-rename fallback can still race with another process that
+  creates the same name at the same moment.
+- Any process that can write the media folder could swap a staged file before it is published. Give
+  write access to the media folder only to services you trust.
+- A second consumer fetching the same video gets a second file, `Artist - Title (2).mp4`.
 
 ---
 
@@ -308,14 +347,21 @@ npm run test:e2e  # online: real yt-dlp, real YouTube, real download
 `npm test` needs no network and covers:
 
 - **`test/unit.test.ts`** — video-id extraction (watch/`youtu.be`/shorts/embed URLs, rejected hostile
-  input), filename sanitising and the `Artist - Title` format, title/artist cleanup, `MEDIA_ROOT`
-  path confinement, configuration parsing and validation, yt-dlp progress-line parsing, bot-challenge
-  detection, the download state machine (legal/illegal transitions, monotonic progress, terminal
-  immutability) and per-consumer isolation of the download store.
+  input), filename sanitising and the `Artist - Title` format, validation of a client-chosen
+  `filename`, title/artist cleanup, `MEDIA_ROOT` path confinement, configuration parsing and
+  validation, yt-dlp progress-line parsing, bot-challenge detection, the download state machine
+  (legal/illegal transitions, monotonic progress, terminal immutability) and per-consumer isolation
+  of the download store.
 - **`test/api.test.ts`** — the HTTP contract with a fake downloader: discovery, NDJSON search shape,
   `400` validation, `202` fetch, SSE snapshot and `complete` event with a real file on disk, repeat
   fetch re-emission, `404` for unknown items, cancellation, `401`/`WWW-Authenticate`, and the
-  convenience API.
+  convenience API, including `filename` and the `400` for `destinationPath`.
+- **`test/publish.test.ts`** — publication into a temporary media folder: free names and ` (2)`
+  collisions, concurrent jobs with the same name, the no-hard-link fallback, staging across
+  filesystems, planted symlinks (never followed or replaced), stale staging cleanup, and job output
+  lookup that ignores anything outside the job's output folder.
+- **`test/tracker.test.ts`** — the media tracker client against a local HTTP server: normalization,
+  filtering, caching, fallbacks and the feed token (a `401` leaves search unfiltered).
 
 `npm run test:e2e` exercises the real thing and verifies exactly what the brief of most forks cares
 about: `/search` returns at least one result for a known query, and `/fetch` produces a non-empty MP4
@@ -334,9 +380,13 @@ npm run typecheck
 
 ## 7. Production deployment with Docker
 
-The image is a multi-stage build: dependencies → TypeScript build → slim runtime (`ffmpeg`, `python3`,
-`yt-dlp` and the bgutil PO token plugin installed via pip), running as the unprivileged `node` user
-(UID 1000) under `tini`.
+The image is a multi-stage build: production dependencies (installed with `--ignore-scripts`) →
+TypeScript build → yt-dlp virtualenv → slim runtime (`ffmpeg`, `python3`), running as the
+unprivileged `node` user (UID 1000) under `tini`. yt-dlp and the bgutil PO token plugin are pinned
+with SHA-256 hashes in [`requirements.txt`](./requirements.txt) and installed with
+`pip install --require-hashes --only-binary=:all:` into a virtualenv at `/opt/yt-dlp` in their own
+build stage; only that virtualenv is copied into the runtime image, so pip is not shipped. `/app` is
+root-owned and read-only for the runtime user.
 
 ```bash
 cp .env.example .env      # optional: set API_KEY, PUID/PGID, proxy
@@ -362,7 +412,7 @@ This starts:
 | Service | Host port | Volumes |
 | --- | --- | --- |
 | `karaoke-eternal` (`radrootllc/karaoke-eternal`) | `8080` (`KARAOKE_PORT`) | `./data → /config`, `./media → /mnt/karaoke` |
-| `provider` (this repo) | `3030` (`PROVIDER_PORT`) | `./media → /mnt/karaoke` |
+| `provider` (this repo) | `127.0.0.1:3030` (`PROVIDER_BIND_ADDRESS`, `PROVIDER_PORT`) | `./media → /mnt/karaoke` |
 
 Both folders are **bind mounts into the project directory**, so the stack keeps its state across
 `docker compose down`, `up`, rebuilds and image updates:
@@ -419,14 +469,31 @@ docker compose exec provider yt-dlp --version   # check the bundled yt-dlp
 Notes:
 
 - **File ownership.** The provider runs as `${PUID:-1000}:${PGID:-1000}`. If `./media` is owned by a
-  different user you get `EACCES`; set `PUID`/`PGID` in `.env`, or `chown -R 1000:1000 media`.
-- **Updating yt-dlp.** YouTube changes often; rebuild without cache when downloads start failing:
-  `docker compose build --no-cache provider && docker compose up -d provider`.
+  different user you get `EACCES`; set `PUID`/`PGID` in `.env`, or `chown -R 1000:1000 media`. Any
+  `PUID`/`PGID` works for the scratch folder: `/tmp/karaoke-provider` is sticky and world-writable
+  like `/tmp`, and each job folder in it is private (mode 0700).
+- **Updating yt-dlp.** yt-dlp is pinned in `requirements.txt`, so a rebuild, even with `--no-cache`,
+  reinstalls the same version. Dependabot proposes new versions weekly. When YouTube breaks downloads
+  before that, bump the `yt-dlp==` version and both `--hash=sha256:` values (from
+  <https://pypi.org/project/yt-dlp/#files>), then
+  `docker compose build provider && docker compose up -d provider`. A published image contains the
+  version that was pinned when it was released.
+- **Slimmer image.** The runtime skips the files of Mesa's OpenGL drivers, LLVM, Z3 and Intel's Quick
+  Sync (QSV) runtime that the `ffmpeg` package pulls in but never links (~185 MB), so OpenGL and QSV
+  hardware acceleration are not available; the provider never used them. CI runs yt-dlp and the
+  provider's ffmpeg conversions inside the image to catch a missing library. The `linux/amd64` image
+  is about 215 MiB compressed (previously about 287 MiB).
 - **PO token sidecar.** `docker compose --profile pot up -d` starts
   `brainicism/bgutil-ytdlp-pot-provider`; then set `YTDLP_PO_TOKEN_PROVIDER_URL=http://pot-provider:4416`
   in `.env` and restart the provider.
-- **Exposing the provider.** Keep port 3030 on your LAN or set `API_KEY`. The API key travels in a
-  header; over plain `http` it is visible to anyone on the network path.
+- **Exposing the provider.** The Compose file publishes port 3030 (and the PO token sidecar's
+  `POT_PROVIDER_PORT`) on `127.0.0.1` only; Karaoke Eternal reaches the provider over the Compose
+  network, so nothing else needs the host port. To use the provider from another machine, set
+  `PROVIDER_BIND_ADDRESS=0.0.0.0` (or the address of one interface; it applies to the PO token
+  sidecar too) **and** `API_KEY` in `.env`. Without a key, every client that can reach the port is
+  one shared consumer that can start, watch and cancel downloads, and the provider logs a warning at
+  startup. The API key travels in a header; over plain `http` it is visible to anyone on the network
+  path.
 
 ### Releases, CI and distribution
 
@@ -434,7 +501,7 @@ The repository is set up so a tag is the only manual step:
 
 | Workflow | Trigger | What it does |
 | --- | --- | --- |
-| [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) | every push / PR | `npm ci`, typecheck, offline tests, `npm run build`, then builds the Docker image and smoke-tests `/health` and `/api`. |
+| [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) | every push / PR | `npm ci`, typecheck, offline tests, `npm run build`, then builds the Docker image, smoke-tests `/health` and `/api`, and, inside the image as the runtime user, runs yt-dlp, imports the PO token plugin and runs the provider's ffmpeg conversions. |
 | [`.github/workflows/release.yml`](../../.github/workflows/release.yml) | tag `v*` | builds `linux/amd64` + `linux/arm64`, pushes to **GHCR**, attaches SBOM + build provenance, and creates a GitHub Release with generated notes. |
 
 Cut a release:
@@ -460,8 +527,9 @@ podman pull ghcr.io/xkrchnav/karaoke-eternal-youtube-provider:latest          # 
 ```
 
 Optional extras that fall out of this setup for free: **Dependabot** (`.github/dependabot.yml`) keeps
-npm, Actions and the Docker base image current; GitHub *Releases* give users a changelog; *Provenance*
-lets `docker buildx imagetools inspect --format '{{json .Provenance}}'` prove which commit built the
+npm, the yt-dlp pins in `requirements.txt`, Actions and the Docker base image current; GitHub
+*Releases* give users a changelog; *Provenance* lets
+`docker buildx imagetools inspect --format '{{json .Provenance}}'` prove which commit built the
 image. To also mirror to Docker Hub, add a second login step with `DOCKERHUB_USERNAME`/`DOCKERHUB_TOKEN`
 secrets and a second image name in `docker/metadata-action`.
 
@@ -558,20 +626,24 @@ folder at the same path.
 | `Downloaded file path is not inside a configured library path` after a download | Karaoke Eternal has no media folder covering `/mnt/karaoke`, so it refuses to ingest the file. Search works without it. | Add `/mnt/karaoke` in **Account → Preferences → Media Folders**, then rescan. The MP4 is already in `./media`; no re-download needed. |
 | Accounts, preferences or the library are gone after a restart | `./data` (or the mounted media folder) was deleted, or the stack now runs from another directory and mounts a different `./data`. | Keep `./data` and the media folder: both are bind mounts that survive `down`, `up`, rebuilds and `down -v`. Restore them from backup if already deleted. |
 | `YouTube requested a sign-in to prove this client is not a bot` | YouTube's bot check hit your IP/player client. | Start the PO token sidecar (`docker compose --profile pot up -d`), set `YTDLP_PO_TOKEN_PROVIDER_URL=http://pot-provider:4416`, restart the provider. Still failing? Set `YTDLP_PROXY`, or update yt-dlp. This provider will **not** ask you for YouTube account cookies. |
-| `HTTP Error 403: Forbidden` on a specific video | yt-dlp is older than YouTube's current player changes, or the video is region/age restricted. | Update yt-dlp (`docker compose build --no-cache provider`), try another search result, or use a proxy in the right region. |
+| `HTTP Error 403: Forbidden` on a specific video | yt-dlp is older than YouTube's current player changes, or the video is region/age restricted. | Update yt-dlp (bump the pin in `requirements.txt` and rebuild, see *Updating yt-dlp* in [section 7](#7-production-deployment-with-docker)), try another search result, or use a proxy in the right region. |
 | `Requested format is not available` | Format selector too strict for that video. | Lower `MAX_HEIGHT` (e.g. `720`) or set it to `0`; update yt-dlp. |
 | `ffmpeg is required to merge the video and audio streams` | ffmpeg missing from `PATH` inside the container/host. | Install ffmpeg, or point `FFMPEG_PATH` at the binary. Inside Docker it is bundled — check `docker compose exec provider ffmpeg -version`. |
 | Downloads work, but the song never shows in the library | Filename not `Artist - Title`, unsupported codec, or the scanner did not run. | Check the file name in `media/`; run a rescan (`KES_SCAN=all` for the Karaoke Eternal container); make sure the file is an MP4 H.264/AAC. |
 | Provider shows an error/`Unsupported` in Karaoke Eternal | URL unreachable from the Karaoke Eternal container, or wrong base URL. | `docker compose exec karaoke-eternal wget -qO- http://provider:3030/api`. Use the service name, no path, no trailing `/api`. |
 | `401 Unauthorized` | `API_KEY` set in the provider but not (or wrongly) in Karaoke Eternal. | Re-enter the key in the provider's **Connection** section; keys cannot contain spaces. |
 | `Bind for 0.0.0.0:8080 failed: port is already allocated` | Another container or program owns host port 8080 (or 3030). | `docker ps --filter publish=8080` to find it, `docker compose down` for old stacks, or run with `KARAOKE_PORT=8081 PROVIDER_PORT=3031 docker compose up -d`. |
+| The provider cannot be reached from another machine | The Compose file publishes the provider on `127.0.0.1` only. Karaoke Eternal in the same Compose project does not need the host port. | Set `PROVIDER_BIND_ADDRESS=0.0.0.0` (or one interface's address) **and** `API_KEY` in `.env`, then `docker compose up -d`. |
 | `EACCES: permission denied` writing into `/mnt/karaoke` | UID mismatch between the container and the host folder. | Set `PUID`/`PGID` in `.env` to the owner of `./media`, or `chown -R 1000:1000 media`. |
 | Status event `error` with `timed out` | Video too long/big for `DOWNLOAD_TIMEOUT_MS`. | Raise `DOWNLOAD_TIMEOUT_MS`; lower `MAX_HEIGHT`. |
 | Icons missing in the UI | `ICON_URL` is not reachable from the singer's browser. | Keep the default, or point `ICON_URL` at an `https` URL your browsers can load (the provider also serves `/public/icons/youtube.svg`). |
 | Every search returns the same handful of results | YouTube throttling or a too-generic query. | Add the artist to the query; check `provider` logs at `LOG_LEVEL=debug`. |
 | Download stalls at 99 % | Merge/remux in progress (no progress events during `processing`). | Wait; the `eta` disappears and the state stays `downloading` until the file is final. |
 | Log says `media tracker unavailable; search results are not filtered` | `MEDIA_TRACKER_URL` points at a stopped/unreachable tracker, or `MEDIA_TRACKER_TIMEOUT_MS` is too low. | Start the `media-tracker` service (`docker compose up -d media-tracker`), or leave `MEDIA_TRACKER_URL` empty to disable filtering. Searches keep working meanwhile. |
-| Songs you already have still appear in search | Tracker is disabled, its feed predates the download, or the artist/title in the tracker do not match. | Check `docker compose logs media-tracker`; the feed refreshes every `MEDIA_TRACKER_CACHE_TTL_MS`. The tracker's `/api/tracked/lookup` endpoint shows what it matched. |
+| The `media tracker unavailable` warning shows `HTTP 401` | The tracker has a `TRACKER_FEED_TOKEN` and the provider sends no token or a different one. | Set `MEDIA_TRACKER_TOKEN` to the tracker's `TRACKER_FEED_TOKEN` and restart the provider. Searches keep working, unfiltered, meanwhile. |
+| Songs you already have still appear in search | Tracker is disabled, its feed predates the download, or the artist/title in the tracker do not match. | Check `docker compose logs media-tracker`; the feed refreshes every `MEDIA_TRACKER_CACHE_TTL_MS`. The tracker's `/api/tracked/lookup` endpoint shows what it matched (send `Authorization: Bearer <TRACKER_FEED_TOKEN>` when the tracker has a feed token). |
+| Hidden `.karaoke-youtube-<uuid>.part` files in the media folder | Staging files of downloads that were interrupted (crash or kill) while being published. | Harmless: they are not media files. The provider removes them at its next start once they are older than one hour (log: `removed stale staging files`). |
+| `POST /fetch` answers `400 destinationPath is no longer supported` | The convenience route no longer accepts a target path. | Send `"filename":"Artist - Title.mp4"` (a plain file name, no folders) or omit it. |
 
 Logs are JSON lines on stdout; `docker compose logs -f provider` shows the failing yt-dlp error text
 verbatim, which is usually more specific than the message Karaoke Eternal displays.

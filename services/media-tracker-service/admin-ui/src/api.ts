@@ -139,7 +139,7 @@ export function apiDelete<T>(path: string, options: ApiRequestOptions = {}): Pro
   return request<T>('DELETE', path, undefined, options);
 }
 
-/** Builds the `page`/`pageSize`/`search` query string used by both lists. */
+/** Builds the `page`/`pageSize`/`search` query string used by the curation lists. */
 export function curationPageQuery(page: number, pageSize: number, search = ''): string {
   const params = new URLSearchParams({
     page: String(page),
@@ -148,4 +148,9 @@ export function curationPageQuery(page: number, pageSize: number, search = ''): 
   const term = search.trim();
   if (term !== '') params.set('search', term);
   return `?${params.toString()}`;
+}
+
+/** Builds the `artist`/`title` query string of `GET /preview/:queueId`. */
+export function renamePreviewQuery(artist: string, title: string): string {
+  return `?${new URLSearchParams({ artist, title }).toString()}`;
 }

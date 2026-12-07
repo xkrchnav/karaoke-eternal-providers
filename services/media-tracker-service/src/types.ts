@@ -191,10 +191,18 @@ export interface Config extends ScannerConfig {
   adminPasswordHash: string | null;
   /** HMAC secret for session JWTs. Required when `adminPasswordHash` is set. */
   sessionSecret: string | null;
+  /** Idle lifetime of a session token; activity slides it forward. */
   sessionTtlMs: number;
+  /** Hard maximum lifetime of a session, however active it is. */
+  sessionAbsoluteTtlMs: number;
   sessionCookieName: string;
   /** Always set the `Secure` cookie flag (enable behind a TLS terminator). */
   secureCookies: boolean;
+  /**
+   * Bearer token the providers must send to read `/api/tracked/*`, or `null`
+   * to leave those library reads open to anyone who can reach the tracker.
+   */
+  feedToken: string | null;
   autoApproveKnownArtists: boolean;
   /** Normalized artist keys that never auto-approve. */
   autoApproveBlocklist: string[];
@@ -414,6 +422,27 @@ export interface ApproveResult {
   renamed: AppliedRename[];
 }
 
+/** One file of a rename preview: what it is called now and what approval would call it. */
+export interface RenamePreviewFile {
+  role: FileRole;
+  currentFilename: string;
+  newFilename: string;
+  /** True when the curated name equals the current name (nothing to rename). */
+  unchanged: boolean;
+}
+
+/**
+ * The exact names an approval with this artist/title would write. A preview
+ * reserves nothing: the approval re-checks collisions and the files on disk.
+ */
+export interface RenamePreview {
+  /** Artist spelling the approval would use (an existing known-artist spelling wins). */
+  artist: string;
+  title: string;
+  baseName: string;
+  files: RenamePreviewFile[];
+}
+
 /** Queue entry created for a newly scanned unit. */
 export interface CurationQueueInput {
   trackedMediaId: number;
@@ -622,7 +651,7 @@ export interface ServiceStatus {
   knownArtists: number;
 }
 
-/** Result of `POST /api/rescan`. */
+/** Result of `POST /admin/api/rescan`. */
 export interface RescanTriggerResult {
   started: boolean;
   reason: 'already-running' | null;
@@ -652,8 +681,14 @@ export interface MediaTrackerService {
 /** Admin session payload. */
 export interface AdminSession {
   username: string;
+  /** Server-side session id; `null` for the synthetic anonymous session. */
+  sessionId: string | null;
+  /** Unix seconds. */
   issuedAt: number;
+  /** Unix seconds; the current token's (idle) expiry. */
   expiresAt: number;
+  /** Unix seconds; the session never lasts beyond this, whatever the activity. */
+  absoluteExpiresAt: number;
 }
 
 /** What the admin SPA needs to know about the current session. */

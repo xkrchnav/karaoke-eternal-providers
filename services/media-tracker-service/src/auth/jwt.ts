@@ -5,14 +5,26 @@
  * is trivial, the only algorithm accepted is HS256, and verification is
  * constant-time and strict (no `alg: none`, no algorithm confusion).
  *
- * Payload: `{ sub: <admin username>, iat: <unix seconds>, exp: <unix seconds> }`.
+ * Payload: `{ sub: <admin username>, sid: <server-side session id>, iat, exp }`
+ * (unix seconds). A valid signature is not enough on its own: the session id
+ * must also still exist in the tracker's session store (see `authService.ts`).
  */
 
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 export interface SessionTokenPayload {
   sub: string;
+  sid: string;
   iat: number;
+  exp: number;
+}
+
+export interface SessionTokenClaims {
+  /** Admin username. */
+  sub: string;
+  /** Server-side session id. */
+  sid: string;
+  /** Expiry in unix seconds. */
   exp: number;
 }
 
@@ -29,25 +41,23 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Issues a signed session token for `username`.
+ * Issues a signed session token.
  *
  * `now` is injectable so tests can assert expiry without sleeping.
  */
-export function signSessionToken(
-  secret: string,
-  username: string,
-  ttlMs: number,
-  now: number = Date.now(),
-): string {
+export function signSessionToken(secret: string, claims: SessionTokenClaims, now: number = Date.now()): string {
   if (secret.length === 0) throw new Error('session secret must not be empty');
-  if (username.length === 0) throw new Error('session username must not be empty');
-
-  const issuedAt = Math.floor(now / 1000);
-  const expiresAt = Math.floor((now + ttlMs) / 1000);
+  if (claims.sub.length === 0) throw new Error('session username must not be empty');
+  if (claims.sid.length === 0) throw new Error('session id must not be empty');
 
   const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
   const payload = base64UrlEncode(
-    JSON.stringify({ sub: username, iat: issuedAt, exp: expiresAt } satisfies SessionTokenPayload),
+    JSON.stringify({
+      sub: claims.sub,
+      sid: claims.sid,
+      iat: Math.floor(now / 1000),
+      exp: claims.exp,
+    } satisfies SessionTokenPayload),
   );
   const signature = signHmac(secret, `${header}.${payload}`);
   return `${header}.${payload}.${signature}`;
@@ -87,9 +97,11 @@ export function verifySessionToken(
   if (!isRecord(payload)) return null;
 
   const sub = payload['sub'];
+  const sid = payload['sid'];
   const issuedAt = payload['iat'];
   const expiresAt = payload['exp'];
   if (typeof sub !== 'string' || sub === '') return null;
+  if (typeof sid !== 'string' || sid === '') return null;
   if (typeof issuedAt !== 'number' || !Number.isSafeInteger(issuedAt)) return null;
   if (typeof expiresAt !== 'number' || !Number.isSafeInteger(expiresAt)) return null;
 
@@ -97,5 +109,5 @@ export function verifySessionToken(
   if (expiresAt <= nowSeconds) return null;
   if (issuedAt > nowSeconds + 60) return null; // tolerate small clock skew
 
-  return { sub, iat: issuedAt, exp: expiresAt };
+  return { sub, sid, iat: issuedAt, exp: expiresAt };
 }

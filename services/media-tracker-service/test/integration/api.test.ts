@@ -35,7 +35,9 @@ interface Harness {
   close(): Promise<void>;
 }
 
-async function setup(options: { admin?: boolean; anonymous?: boolean } = {}): Promise<Harness> {
+async function setup(
+  options: { admin?: boolean; anonymous?: boolean; feedToken?: string } = {},
+): Promise<Harness> {
   const root = await makeTempDir();
   const mediaRoot = path.join(root, 'media');
   const adminDist = path.join(root, 'admin-dist');
@@ -57,6 +59,7 @@ async function setup(options: { admin?: boolean; anonymous?: boolean } = {}): Pr
         }
       : {}),
     ...(options.anonymous === true ? { UNSAFE_ANONYMOUS: 'true' } : {}),
+    ...(options.feedToken === undefined ? {} : { TRACKER_FEED_TOKEN: options.feedToken }),
   });
 
   const logger = createLogger('silent');
@@ -137,6 +140,80 @@ test('public health and tracker endpoints work without auth', async (t) => {
   const lookup = await fetch(`${h.baseUrl}/api/tracked/lookup?filename=Original.mp4`);
   assert.equal(lookup.status, 200);
   assert.equal((await json<Record<string, unknown>>(lookup))['tracked'], true);
+
+  // Operator actions are no longer public; old scripts get a pointer instead.
+  const rescan = await fetch(`${h.baseUrl}/api/rescan`, { method: 'POST' });
+  assert.equal(rescan.status, 410);
+  assert.match((await json<{ error: string }>(rescan)).error, /\/admin\/api\/rescan/);
+  const renames = await fetch(`${h.baseUrl}/api/reports/renames`);
+  assert.equal(renames.status, 410);
+  assert.match((await json<{ error: string }>(renames)).error, /\/admin\/api\/reports\/renames/);
+});
+
+test('the provider reads require the feed token when one is configured', async (t) => {
+  const feedToken = 'feed-token-0123456789';
+  const h = await setup({ feedToken });
+  t.after(() => h.close());
+
+  await writeMediaFile(path.join(h.root, 'media'), 'Original.mp4', 'video-bytes');
+  await h.service.runScan();
+
+  for (const route of [
+    '/api/tracked/original-names',
+    '/api/tracked/lookup?filename=Original.mp4',
+    '/api/tracked/by-fingerprint?fingerprint=abc',
+  ]) {
+    const anonymous = await fetch(`${h.baseUrl}${route}`);
+    assert.equal(anonymous.status, 401, route);
+    assert.equal(anonymous.headers.get('www-authenticate'), 'Bearer');
+
+    const wrong = await fetch(`${h.baseUrl}${route}`, { headers: { authorization: 'Bearer wrong-token-value' } });
+    assert.equal(wrong.status, 401, route);
+
+    const allowed = await fetch(`${h.baseUrl}${route}`, { headers: { authorization: `Bearer ${feedToken}` } });
+    assert.equal(allowed.status, 200, route);
+  }
+
+  // Health stays open for container health checks.
+  assert.equal((await fetch(`${h.baseUrl}/health`)).status, 200);
+});
+
+test('reports, scan status and library rescans need an admin session', async (t) => {
+  const h = await setup();
+  t.after(() => h.close());
+
+  await writeMediaFile(path.join(h.root, 'media'), 'lonely.mp3', 'audio only');
+  await h.service.runScan();
+
+  for (const route of ['/admin/api/status', '/admin/api/reports/renames', '/admin/api/reports/incomplete']) {
+    assert.equal((await fetch(`${h.baseUrl}${route}`)).status, 401, route);
+  }
+  const anonymousRescan = await fetch(`${h.baseUrl}/admin/api/rescan`, {
+    method: 'POST',
+    headers: { 'x-requested-with': 'XMLHttpRequest' },
+  });
+  assert.equal(anonymousRescan.status, 401);
+
+  const cookie = await login(h);
+  const status = await fetch(`${h.baseUrl}/admin/api/status`, { headers: { cookie } });
+  assert.equal(status.status, 200);
+  const state = await json<{ scanning: boolean; lastScan: unknown }>(status);
+  assert.equal(state.scanning, false);
+  assert.notEqual(state.lastScan, null);
+
+  const incomplete = await fetch(`${h.baseUrl}/admin/api/reports/incomplete`, { headers: { cookie } });
+  assert.equal(incomplete.status, 200);
+  assert.equal((await json<{ issues: unknown[] }>(incomplete)).issues.length, 1);
+
+  const renames = await fetch(`${h.baseUrl}/admin/api/reports/renames?limit=5`, { headers: { cookie } });
+  assert.deepEqual(await json<{ renames: unknown[] }>(renames), { renames: [] });
+
+  const rescan = await fetch(`${h.baseUrl}/admin/api/rescan`, {
+    method: 'POST',
+    headers: { cookie, 'x-requested-with': 'XMLHttpRequest' },
+  });
+  assert.equal(rescan.status, 202);
+  assert.deepEqual(await json<Record<string, unknown>>(rescan), { started: true, reason: null });
 });
 
 test('admin API requires a session and CSRF header', async (t) => {
@@ -220,6 +297,75 @@ test('the queue approve flow renames the file and the feed keeps original names'
   const page = await json<{ total: number; items: Array<{ approvedFilename: string }> }>(approved);
   assert.equal(page.total, 1);
   assert.equal(page.items[0]?.approvedFilename, 'Artist - Song.mp4');
+});
+
+test('the rename preview shows the exact curated names without renaming anything', async (t) => {
+  const h = await setup();
+  t.after(() => h.close());
+
+  const mediaRoot = path.join(h.root, 'media');
+  await writeMediaFile(mediaRoot, 'old.mp3', 'audio-bytes');
+  await writeMediaFile(mediaRoot, 'old.cdg', 'lyrics-bytes');
+  await h.service.runScan();
+  h.repository.recordArtistApproval('ac dc', 'AC/DC', new Date().toISOString());
+  const item = h.curation.listQueue({}).items[0];
+  assert.ok(item !== undefined);
+
+  const cookie = await login(h);
+  const query = new URLSearchParams({ artist: 'ac dc', title: 'Señorita: Live' });
+  const response = await fetch(`${h.baseUrl}/admin/api/preview/${item.queueId}?${query.toString()}`, {
+    headers: { cookie },
+  });
+  assert.equal(response.status, 200);
+  const preview = await json<{
+    artist: string;
+    baseName: string;
+    files: Array<{ role: string; currentFilename: string; newFilename: string; unchanged: boolean }>;
+  }>(response);
+
+  // The known spelling wins and forbidden characters are replaced exactly as an approval would.
+  assert.equal(preview.artist, 'AC/DC');
+  assert.equal(preview.baseName, 'AC DC - Señorita Live');
+  assert.deepEqual(
+    preview.files.map((file) => [file.role, file.currentFilename, file.newFilename, file.unchanged]),
+    [
+      ['audio', 'old.mp3', 'AC DC - Señorita Live.mp3', false],
+      ['sidecar', 'old.cdg', 'AC DC - Señorita Live.cdg', false],
+    ],
+  );
+  assert.deepEqual((await fs.readdir(mediaRoot)).sort(), ['old.cdg', 'old.mp3']);
+
+  const unusable = await fetch(
+    `${h.baseUrl}/admin/api/preview/${item.queueId}?${new URLSearchParams({ artist: '???', title: 'Song' }).toString()}`,
+    { headers: { cookie } },
+  );
+  assert.equal(unusable.status, 400);
+  assert.match((await json<{ error: string }>(unusable)).error, /usable character/);
+});
+
+test('skipped items are listed and can return to the queue', async (t) => {
+  const h = await setup();
+  t.after(() => h.close());
+
+  await writeMediaFile(path.join(h.root, 'media'), 'Skip Me.mp4', 'video-bytes');
+  await h.service.runScan();
+  const item = h.curation.listQueue({}).items[0];
+  assert.ok(item !== undefined);
+
+  const cookie = await login(h);
+  const headers = { cookie, 'x-requested-with': 'XMLHttpRequest' };
+  assert.equal((await fetch(`${h.baseUrl}/admin/api/skip/${item.queueId}`, { method: 'POST', headers })).status, 200);
+
+  const skipped = await json<{ total: number; items: Array<{ queueId: number; status: string }> }>(
+    await fetch(`${h.baseUrl}/admin/api/skipped?search=skip`, { headers: { cookie } }),
+  );
+  assert.equal(skipped.total, 1);
+  assert.equal(skipped.items[0]?.status, 'skipped');
+
+  assert.equal((await fetch(`${h.baseUrl}/admin/api/unskip/${item.queueId}`, { method: 'POST', headers })).status, 200);
+  const after = await json<{ total: number }>(await fetch(`${h.baseUrl}/admin/api/skipped`, { headers: { cookie } }));
+  assert.equal(after.total, 0);
+  assert.equal(h.curation.listQueue({}).total, 1);
 });
 
 test('skip, unskip and reopen are exposed over HTTP', async (t) => {
@@ -419,17 +565,31 @@ test('UNSAFE_ANONYMOUS overrides configured credentials', async (t) => {
   assert.equal(queue.status, 200);
 });
 
-test('logout clears the session cookie', async (t) => {
+test('logout clears the session cookie and revokes the session', async (t) => {
   const h = await setup();
   t.after(() => h.close());
 
-  const cookie = await login(h);
+  const login = await fetch(`${h.baseUrl}/admin/api/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-requested-with': 'XMLHttpRequest' },
+    body: JSON.stringify({ username: 'admin', password: ADMIN_PASSWORD }),
+  });
+  const issued = login.headers.getSetCookie().find((value) => value.startsWith('tracker_session='));
+  assert.ok(issued !== undefined);
+  assert.match(issued, /Path=\/admin\/api(;|$)/);
+  assert.match(issued, /HttpOnly/);
+  assert.match(issued, /SameSite=Strict/);
+  const cookie = issued.split(';')[0] ?? '';
+
   const logout = await fetch(`${h.baseUrl}/admin/api/logout`, {
     method: 'POST',
     headers: { cookie, 'x-requested-with': 'XMLHttpRequest' },
   });
   assert.equal(logout.status, 200);
-  const cleared = logout.headers.getSetCookie().find((value) => value.startsWith('tracker_session='));
-  assert.ok(cleared !== undefined);
-  assert.match(cleared, /Expires=Thu, 01 Jan 1970/);
+  const cleared = logout.headers.getSetCookie().filter((value) => value.startsWith('tracker_session='));
+  assert.ok(cleared.some((value) => /Path=\/admin\/api(;|$)/.test(value) && /Expires=Thu, 01 Jan 1970/.test(value)));
+
+  // A copy of the old cookie no longer authenticates.
+  const replay = await fetch(`${h.baseUrl}/admin/api/me`, { headers: { cookie } });
+  assert.equal(replay.status, 401);
 });

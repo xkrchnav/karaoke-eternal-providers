@@ -30,6 +30,7 @@ test('loadConfig applies safe defaults', () => {
   assert.equal(config.sessionTtlMs, DEFAULT_SESSION_TTL_MS);
   assert.equal(config.sessionCookieName, 'tracker_session');
   assert.equal(config.secureCookies, false);
+  assert.equal(config.feedToken, null);
   assert.equal(config.autoApproveKnownArtists, true);
   assert.deepEqual(config.autoApproveBlocklist, readBlocklist({}, 'AUTO_APPROVE_BLOCKLIST'));
   assert.deepEqual(config.autoApproveBlocklist, ['unknown', 'various', 'various artists']);
@@ -196,4 +197,10 @@ test('custom filenames and cookie names are validated', () => {
 
 test('default blocklist matches the documented default', () => {
   assert.equal(DEFAULT_AUTO_APPROVE_BLOCKLIST, 'unknown,various,various artists');
+});
+
+test('TRACKER_FEED_TOKEN must be long and free of spaces', () => {
+  assert.equal(loadConfig({ ...EMPTY_ENV, TRACKER_FEED_TOKEN: 'feed-token-0123456789' }).feedToken, 'feed-token-0123456789');
+  assert.throws(() => loadConfig({ ...EMPTY_ENV, TRACKER_FEED_TOKEN: 'short' }), /TRACKER_FEED_TOKEN/);
+  assert.throws(() => loadConfig({ ...EMPTY_ENV, TRACKER_FEED_TOKEN: 'has a space in the middle' }), /TRACKER_FEED_TOKEN/);
 });

@@ -3,8 +3,10 @@
  *
  * Auth model:
  * - `POST /login` verifies the single admin account and sets an HttpOnly,
- *   SameSite=Strict session cookie (Secure when configured for TLS).
- * - Every other route except `logout` requires a valid session.
+ *   SameSite=Strict session cookie (Secure when configured for TLS) scoped to
+ *   `/admin/api`, so the browser does not send it to other paths of the host.
+ * - Every other route except `logout` requires a valid session; `logout`
+ *   revokes the session server-side, so a copied token stops working too.
  * - Every mutating request (POST/DELETE) must carry
  *   `X-Requested-With: XMLHttpRequest` in addition to SameSite=Strict.
  * - When no password hash is configured every `/admin/*` route answers 503;
@@ -18,9 +20,10 @@ import { Router } from 'express';
 import type { Request, RequestHandler, Response, Router as ExpressRouter } from 'express';
 
 import { readCookie } from '../auth/authService.js';
-import type { AuthService } from '../auth/authService.js';
+import type { AuthService, LoginResult } from '../auth/authService.js';
 import type { CurationService } from '../curation/curationService.js';
 import { AppError, badRequest, notFound, unauthorized } from '../errors.js';
+import { readRenameLimit } from './routes.js';
 import type {
   AdminMe,
   AdminSession,
@@ -45,6 +48,9 @@ const MAX_SEARCH_LENGTH = 200;
 const MAX_NAME_LENGTH = 200;
 const MAX_USERNAME_LENGTH = 200;
 const MAX_PASSWORD_LENGTH = 1_024;
+
+/** The session cookie is only sent to the admin API, never to other paths of the host. */
+export const SESSION_COOKIE_PATH = '/admin/api';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -118,6 +124,16 @@ function readListQuery(request: Request): CurationListQuery {
   return query;
 }
 
+/** Reads a required, bounded, trimmed query parameter. */
+function readQueryString(request: Request, name: string, maxLength: number): string {
+  const raw = request.query[name];
+  if (typeof raw !== 'string') throw badRequest(`"${name}" must be a single string value`);
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) throw badRequest(`"${name}" is required`);
+  if (trimmed.length > maxLength) throw badRequest(`"${name}" must be at most ${maxLength} characters`);
+  return trimmed;
+}
+
 function readSession(res: Response): AdminSession {
   const session = res.locals['adminSession'] as AdminSession | undefined;
   if (session === undefined) throw unauthorized();
@@ -168,13 +184,13 @@ export function createAdminRoutes(options: AdminRoutesOptions): ExpressRouter {
     next();
   };
 
-  const setSessionCookie = (response: Response, token: string): void => {
-    response.cookie(config.sessionCookieName, token, {
+  const setSessionCookie = (response: Response, issued: LoginResult): void => {
+    response.cookie(config.sessionCookieName, issued.token, {
       httpOnly: true,
       sameSite: 'strict',
       secure: config.secureCookies,
-      maxAge: config.sessionTtlMs,
-      path: '/',
+      maxAge: Math.max(0, issued.session.expiresAt * 1000 - Date.now()),
+      path: SESSION_COOKIE_PATH,
     });
   };
 
@@ -197,8 +213,8 @@ export function createAdminRoutes(options: AdminRoutesOptions): ExpressRouter {
 
     response.locals['adminSession'] = session;
     if (auth.shouldRefresh(session)) {
-      const refreshed = auth.issueSession(session.username);
-      setSessionCookie(response, refreshed.token);
+      const refreshed = auth.refreshSession(session);
+      if (refreshed !== null) setSessionCookie(response, refreshed);
     }
     next();
   };
@@ -224,11 +240,22 @@ export function createAdminRoutes(options: AdminRoutesOptions): ExpressRouter {
       throw unauthorized('invalid username or password');
     }
 
-    setSessionCookie(response, result.token);
+    setSessionCookie(response, result);
     response.status(200).json({ user: adminMe(result.session, false) });
   });
 
-  router.post('/logout', (_request, response) => {
+  router.post('/logout', (request, response) => {
+    if (!auth.anonymous) {
+      const session = auth.verifySession(readCookie(request.headers.cookie, auth.cookieName));
+      auth.revokeSession(session?.sessionId ?? null);
+    }
+    response.clearCookie(config.sessionCookieName, {
+      httpOnly: true,
+      sameSite: 'strict',
+      secure: config.secureCookies,
+      path: SESSION_COOKIE_PATH,
+    });
+    // Earlier versions scoped the cookie to "/"; remove such a leftover too.
     response.clearCookie(config.sessionCookieName, { path: '/' });
     response.status(200).json({ ok: true });
   });
@@ -249,6 +276,20 @@ export function createAdminRoutes(options: AdminRoutesOptions): ExpressRouter {
 
   router.get('/approved', (request, response) => {
     response.status(200).json(curation.listApproved(readListQuery(request)));
+  });
+
+  router.get('/skipped', (request, response) => {
+    response.status(200).json(curation.listSkipped(readListQuery(request)));
+  });
+
+  /** The file names an approval would write; nothing is reserved or renamed. */
+  router.get('/preview/:queueId', (request, response) => {
+    const queueId = readIdParameter(request, 'queueId');
+    const preview = curation.preview(queueId, {
+      artist: readQueryString(request, 'artist', MAX_NAME_LENGTH),
+      title: readQueryString(request, 'title', MAX_NAME_LENGTH),
+    });
+    response.status(200).json(preview);
   });
 
   router.get('/issues', (_request, response) => {
@@ -286,6 +327,33 @@ export function createAdminRoutes(options: AdminRoutesOptions): ExpressRouter {
   });
 
   // --- Operations ----------------------------------------------------------
+
+  /** Scan state for the "Rescan library" control (and anything else operational). */
+  router.get('/status', (_request, response) => {
+    response.status(200).json(tracker.getStatus());
+  });
+
+  /** Starts a full media-root scan; 409 while one is already running. */
+  router.post('/rescan', (_request, response) => {
+    const result = tracker.triggerRescan();
+    if (!result.started) {
+      response.status(409).json({ error: 'a scan is already running', started: false, reason: result.reason });
+      return;
+    }
+    response.status(202).json({ started: true, reason: null });
+  });
+
+  router.get('/reports/renames', (request, response) => {
+    response.status(200).json({ renames: tracker.listRenames(readRenameLimit(request)) });
+  });
+
+  router.get('/reports/conflicts', (_request, response) => {
+    response.status(200).json(tracker.listConflicts());
+  });
+
+  router.get('/reports/incomplete', (_request, response) => {
+    response.status(200).json(tracker.listIncomplete());
+  });
 
   router.post('/rescan/:trackedMediaId', (request, response) => {
     const trackedMediaId = readIdParameter(request, 'trackedMediaId');

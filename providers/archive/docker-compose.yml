@@ -22,7 +22,9 @@ services:
       context: .
     container_name: karaoke-eternal-archive-provider
     ports:
-      - "${PROVIDER_PORT:-3030}:3030"
+      # 127.0.0.1 only: Karaoke Eternal reaches the provider over the Compose
+      # network. Set PROVIDER_BIND_ADDRESS=0.0.0.0 only together with API_KEY.
+      - "${PROVIDER_BIND_ADDRESS:-127.0.0.1}:${PROVIDER_PORT:-3030}:3030"
     environment:
       PORT: 3030
       MEDIA_ROOT: /mnt/karaoke
@@ -30,6 +32,11 @@ services:
       API_KEY: ${API_KEY:-}
       MAX_CONCURRENT_DOWNLOADS: ${MAX_CONCURRENT_DOWNLOADS:-2}
       CATALOG_TTL_MS: ${CATALOG_TTL_MS:-21600000}
+      # Optional media tracker (see .env.example); empty disables the filter.
+      MEDIA_TRACKER_URL: ${MEDIA_TRACKER_URL:-}
+      MEDIA_TRACKER_TOKEN: ${MEDIA_TRACKER_TOKEN:-}
+      MEDIA_TRACKER_TIMEOUT_MS: ${MEDIA_TRACKER_TIMEOUT_MS:-1500}
+      MEDIA_TRACKER_CACHE_TTL_MS: ${MEDIA_TRACKER_CACHE_TTL_MS:-60000}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:
       - ./media:/mnt/karaoke

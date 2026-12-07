@@ -86,7 +86,8 @@ describe('end-to-end with real archive.org', () => {
 
     const destinationPath = path.join(mediaDir, '3 Doors Down - Kryptonite.mp3');
     const result = await downloader.download(item, {
-      destinationPath,
+      directory: mediaDir,
+      baseName: '3 Doors Down - Kryptonite',
       signal: new AbortController().signal,
       onProgress: () => undefined,
       onPhase: () => undefined,
