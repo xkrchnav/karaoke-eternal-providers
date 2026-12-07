@@ -23,11 +23,12 @@ class FakeDownloader implements Downloader {
   async download(item: SongItem, hooks: DownloadHooks): Promise<{ path: string }> {
     this.downloaded.push(item.id);
     hooks.onProgress(0.5, 12);
-    await fs.mkdir(path.dirname(hooks.destinationPath), { recursive: true });
-    await fs.writeFile(hooks.destinationPath, Buffer.alloc(item.mp3.size ?? 16, 1));
-    await fs.writeFile(`${hooks.destinationPath.replace(/\.mp3$/, '')}.cdg`, Buffer.alloc(item.cdg.size ?? 8, 2));
+    const mp3Path = path.join(hooks.directory, `${hooks.baseName}.mp3`);
+    await fs.mkdir(hooks.directory, { recursive: true });
+    await fs.writeFile(mp3Path, Buffer.alloc(item.mp3.size ?? 16, 1));
+    await fs.writeFile(path.join(hooks.directory, `${hooks.baseName}.cdg`), Buffer.alloc(item.cdg.size ?? 8, 2));
     hooks.onPhase('processing');
-    return { path: hooks.destinationPath };
+    return { path: mp3Path };
   }
 }
 
@@ -44,7 +45,7 @@ class SlowDownloader extends FakeDownloader {
         { once: true },
       );
     });
-    return { path: hooks.destinationPath };
+    return { path: path.join(hooks.directory, `${hooks.baseName}.mp3`) };
   }
 }
 
