@@ -24,6 +24,7 @@
  */
 
 import { createHash } from 'node:crypto';
+import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 
 import type { FileFingerprint } from '../types.js';
@@ -45,6 +46,34 @@ function assertChunkBytes(chunkBytes: number): void {
   if (chunkBytes > Number.MAX_SAFE_INTEGER / 2) {
     throw new RangeError(`fingerprint chunk size is too large: ${String(chunkBytes)}`);
   }
+}
+
+/** `O_NOFOLLOW` does not exist on Windows, where the scanner skips symlinks before hashing anyway. */
+const READ_NO_FOLLOW = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
+
+function combineFingerprint(sizeBytes: number, firstChunkHash: string, lastChunkHash: string): FileFingerprint {
+  return {
+    sizeBytes,
+    firstChunkHash,
+    lastChunkHash,
+    fileHash: sha256Hex(`${sizeBytes}:${firstChunkHash}:${lastChunkHash}`),
+  };
+}
+
+/** The fingerprint `hashFileFingerprint` computes for a file containing exactly `data`. */
+export function fingerprintFromBytes(data: Uint8Array, chunkBytes: number): FileFingerprint {
+  assertChunkBytes(chunkBytes);
+
+  const sizeBytes = data.byteLength;
+  if (sizeBytes <= 2 * chunkBytes) {
+    const wholeFileHash = sha256Hex(data);
+    return combineFingerprint(sizeBytes, wholeFileHash, wholeFileHash);
+  }
+  return combineFingerprint(
+    sizeBytes,
+    sha256Hex(data.subarray(0, chunkBytes)),
+    sha256Hex(data.subarray(sizeBytes - chunkBytes)),
+  );
 }
 
 /**
@@ -71,35 +100,27 @@ async function readExact(handle: OpenedFile, position: number, length: number): 
  * Computes the content fingerprint of one file.
  *
  * mtime is intentionally not part of the result (copying a file with a new
- * timestamp must keep the same fingerprint). Throws on I/O errors; callers
- * decide whether to skip the file and log.
+ * timestamp must keep the same fingerprint). A symlink is never followed (it
+ * fails to open on POSIX). Throws on I/O errors; callers decide whether to skip
+ * the file and log.
  */
 export async function hashFileFingerprint(absPath: string, chunkBytes: number): Promise<FileFingerprint> {
   assertChunkBytes(chunkBytes);
 
-  const handle = await open(absPath, 'r');
+  const handle = await open(absPath, READ_NO_FOLLOW);
   try {
     const stats = await handle.stat();
     const sizeBytes = stats.size;
 
-    let firstChunkHash: string;
-    let lastChunkHash: string;
-
     if (sizeBytes <= 2 * chunkBytes) {
       const wholeFileHash = sha256Hex(await readExact(handle, 0, sizeBytes));
-      firstChunkHash = wholeFileHash;
-      lastChunkHash = wholeFileHash;
-    } else {
-      firstChunkHash = sha256Hex(await readExact(handle, 0, chunkBytes));
-      lastChunkHash = sha256Hex(await readExact(handle, sizeBytes - chunkBytes, chunkBytes));
+      return combineFingerprint(sizeBytes, wholeFileHash, wholeFileHash);
     }
-
-    return {
+    return combineFingerprint(
       sizeBytes,
-      firstChunkHash,
-      lastChunkHash,
-      fileHash: sha256Hex(`${sizeBytes}:${firstChunkHash}:${lastChunkHash}`),
-    };
+      sha256Hex(await readExact(handle, 0, chunkBytes)),
+      sha256Hex(await readExact(handle, sizeBytes - chunkBytes, chunkBytes)),
+    );
   } finally {
     await handle.close();
   }

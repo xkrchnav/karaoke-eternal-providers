@@ -5,13 +5,13 @@
  * and local HTTP servers bound to 127.0.0.1:0.
  */
 
-import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { loadConfig } from '../src/config.js';
+import { DEFAULT_FINGERPRINT_CHUNK_BYTES, loadConfig } from '../src/config.js';
 import { openTrackerRepository } from '../src/db/trackerDb.js';
+import { fingerprintFromBytes, pairUnitFingerprint, singleUnitFingerprint } from '../src/scanner/fingerprint.js';
 import type {
   Config,
   FileRole,
@@ -70,6 +70,31 @@ export interface SeedUnitOptions {
   unitFingerprint?: string;
 }
 
+/**
+ * Bytes written by `materializeUnit`, keyed by the file hash `seedUnit` stored.
+ * Seeded rows carry real content fingerprints, so an approval's on-disk
+ * verification sees exactly the files the "scan" recorded.
+ */
+const seededBytes = new Map<string, Buffer>();
+
+/** Exactly `size` bytes: the content string, repeated or truncated. */
+function fixtureBytes(content: string, size: number): Buffer {
+  const source = Buffer.from(content, 'utf8');
+  if (source.length === size) return source;
+  const bytes = Buffer.alloc(size);
+  if (source.length > 0) {
+    for (let offset = 0; offset < size; offset += source.length) source.copy(bytes, offset);
+  }
+  return bytes;
+}
+
+function seededFileHash(content: string, size: number): string {
+  const bytes = fixtureBytes(content, size);
+  const { fileHash } = fingerprintFromBytes(bytes, DEFAULT_FINGERPRINT_CHUNK_BYTES);
+  seededBytes.set(fileHash, bytes);
+  return fileHash;
+}
+
 /** Inserts one complete tracked unit plus its file rows. */
 export function seedUnit(
   repository: TrackerRepository,
@@ -92,8 +117,13 @@ export function seedUnit(
   const artist = options.artist === undefined ? 'Artist' : options.artist;
   const title = options.title === undefined ? 'Song' : options.title;
 
+  const primaryHash = seededFileHash(primaryContent, primarySize);
+  const sidecarHash = sidecarRelPath === null ? null : seededFileHash(sidecarContent, sidecarSize);
+  const unitFingerprint =
+    sidecarHash === null ? singleUnitFingerprint(primaryHash) : pairUnitFingerprint(primaryHash, sidecarHash);
+
   const input: TrackedUnitInput = {
-    unitFingerprint: options.unitFingerprint ?? randomUUID(),
+    unitFingerprint: options.unitFingerprint ?? unitFingerprint,
     mediaKind,
     sizeBytesTotal: primarySize + sidecarSize,
     currentRelPath: primaryRelPath,
@@ -111,17 +141,17 @@ export function seedUnit(
   const files: TrackedFileInput[] = [
     {
       role: mediaKind === 'pair' ? 'audio' : 'single',
-      fileHash: `hash-${randomUUID()}`,
+      fileHash: primaryHash,
       sizeBytes: primarySize,
       currentRelPath: primaryRelPath,
       currentFilename: primaryFilename,
       lastMtime: 1_700_000_000,
     },
   ];
-  if (mediaKind === 'pair' && sidecarRelPath !== null && sidecarFilename !== null) {
+  if (mediaKind === 'pair' && sidecarRelPath !== null && sidecarFilename !== null && sidecarHash !== null) {
     files.push({
       role: 'sidecar',
-      fileHash: `hash-${randomUUID()}`,
+      fileHash: sidecarHash,
       sizeBytes: sidecarSize,
       currentRelPath: sidecarRelPath,
       currentFilename: sidecarFilename,
@@ -135,7 +165,7 @@ export function seedUnit(
   return { unit, trackedMediaId };
 }
 
-/** Creates the on-disk files for a seeded unit with sizes matching its rows. */
+/** Creates the on-disk files for a seeded unit with the exact bytes its rows were fingerprinted from. */
 export async function materializeUnit(
   mediaRoot: string,
   repository: TrackerRepository,
@@ -148,7 +178,7 @@ export async function materializeUnit(
   for (const file of files) {
     const absPath = path.join(mediaRoot, file.currentRelPath);
     await fs.mkdir(path.dirname(absPath), { recursive: true });
-    await fs.writeFile(absPath, Buffer.alloc(file.sizeBytes, file.role.charCodeAt(0)));
+    await fs.writeFile(absPath, seededBytes.get(file.fileHash) ?? Buffer.alloc(file.sizeBytes, file.role.charCodeAt(0)));
   }
 }
 

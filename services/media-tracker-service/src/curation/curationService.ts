@@ -20,7 +20,8 @@ import path from 'node:path';
 import { AppError, conflict, isMissingFileError, notFound } from '../errors.js';
 import type { Logger } from '../logger.js';
 import { normalizeLookupKey } from '../normalize.js';
-import { absolutePathFromRelative } from '../scanner/pathUtils.js';
+import { hashFileFingerprint, pairUnitFingerprint, singleUnitFingerprint } from '../scanner/fingerprint.js';
+import { absolutePathFromRelative, isPathInsideRoot } from '../scanner/pathUtils.js';
 import type {
   AppliedRename,
   ApproveResult,
@@ -32,6 +33,7 @@ import type {
   CurationPage,
   CurationStatus,
   CurationUpdate,
+  FileRole,
   IssuesResponse,
   KnownArtistRecord,
   TrackedStatus,
@@ -40,15 +42,21 @@ import type {
 } from '../types.js';
 import { FilenameError, planCuratedRenames } from './filename.js';
 import type { CuratedRenamePlan } from './filename.js';
-import { executeRenames } from './renameExecutor.js';
-import type { PerformedRename, RenameFileSystem } from './renameExecutor.js';
+import {
+  RenameExecutionError,
+  RenameTargetExistsError,
+  executeRenames,
+  rollbackRenames,
+  sameIdentity,
+} from './renameExecutor.js';
+import type { FileIdentity, PerformedRename, RenameFileSystem } from './renameExecutor.js';
 
 /**
  * Filesystem surface used by the curation service. `fs.promises` satisfies it;
- * tests can wrap it to fail renames or to fake `lstat`.
+ * tests can wrap it to fail links/renames or to fake `lstat`.
  */
 export interface CurationFileSystem extends RenameFileSystem {
-  lstat(filePath: string): Promise<{ isFile(): boolean; size: number }>;
+  realpath(filePath: string): Promise<string>;
 }
 
 export interface CurationServiceDependencies {
@@ -69,7 +77,8 @@ const APPROVED_STATUSES: readonly CurationStatus[] = ['approved', 'auto_approved
 /** Statuses that need attention in the issues tab. */
 const ISSUE_STATUSES: readonly CurationStatus[] = ['conflict', 'incomplete'];
 
-function describeError(error: unknown): string {  return error instanceof Error ? error.message : String(error);
+function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 export class CurationService {
@@ -78,6 +87,8 @@ export class CurationService {
   readonly #logger: Logger;
   readonly #fileSystem: CurationFileSystem;
   readonly #now: () => Date;
+  /** Target paths (case-folded) claimed by approvals that are still running in this process. */
+  readonly #reservedTargets = new Set<string>();
 
   constructor(dependencies: CurationServiceDependencies) {
     this.#config = dependencies.config;
@@ -378,26 +389,47 @@ export class CurationService {
       throw conflict('another approval or rescan is already working on this unit; try again in a minute');
     }
 
+    const reserved: string[] = [];
     try {
-      const trackedFiles = this.#repository.listFilesForUnit(unit.id);
-      await this.#verifyOnDisk(plan, trackedFiles);
-      await this.#verifyCollisions(unit, plan);
+      for (const file of plan.files) {
+        if (file.oldRelPath === file.newRelPath) continue;
+        const key = absolutePathFromRelative(this.#config.mediaRoot, file.newRelPath).toLowerCase();
+        if (this.#reservedTargets.has(key)) {
+          throw conflict(`another approval is renaming a file to the same name: ${file.newRelPath}`);
+        }
+        this.#reservedTargets.add(key);
+        reserved.push(key);
+      }
+
+      const identities = await this.#verifyOnDisk(unit, plan);
+      await this.#verifyCollisions(unit, plan, identities);
 
       let performed: PerformedRename[];
       try {
         performed = await executeRenames(
           this.#fileSystem,
-          plan.files.map((file) => ({
-            role: file.role,
-            fromAbs: absolutePathFromRelative(this.#config.mediaRoot, file.oldRelPath),
-            toAbs: absolutePathFromRelative(this.#config.mediaRoot, file.newRelPath),
-            caseOnly: file.caseOnly,
-          })),
+          plan.files.map((file) => {
+            const expected = identities.get(file.role);
+            return {
+              role: file.role,
+              fromAbs: absolutePathFromRelative(this.#config.mediaRoot, file.oldRelPath),
+              toAbs: absolutePathFromRelative(this.#config.mediaRoot, file.newRelPath),
+              caseOnly: file.caseOnly,
+              ...(expected === undefined ? {} : { expected }),
+            };
+          }),
         );
       } catch (error) {
-        const message = `could not rename the files: ${describeError(error)}`;
+        const occupied =
+          error instanceof RenameExecutionError && error.cause instanceof RenameTargetExistsError
+            ? error.cause
+            : null;
+        const message =
+          occupied === null
+            ? `could not rename the files: ${describeError(error)}`
+            : `a file with the curated name already exists: ${path.basename(occupied.targetAbs)}`;
         this.#recordFailure(queueId, message);
-        throw new AppError(500, message);
+        throw new AppError(occupied === null ? 500 : 409, message);
       }
 
       const applied: AppliedRename[] = plan.files
@@ -418,7 +450,7 @@ export class CurationService {
           error: describeError(error),
           renamedFiles: performed.length,
         });
-        await this.#rollbackRenames(plan);
+        await this.#rollbackRenames(performed);
         this.#recordFailure(queueId, message);
         throw new AppError(500, message);
       }
@@ -436,54 +468,94 @@ export class CurationService {
 
       return { item: this.#requireItem(queueId), renamed: applied };
     } finally {
+      for (const key of reserved) this.#reservedTargets.delete(key);
       this.#repository.releaseLock(unit.id, holder);
     }
   }
 
-  /** Confirms every tracked file is still exactly the file the scan recorded. */
-  async #verifyOnDisk(
-    plan: CuratedRenamePlan,
-    trackedFiles: readonly { role: string; sizeBytes: number }[],
-  ): Promise<void> {
-    const sizeByRole = new Map(trackedFiles.map((file) => [file.role, file.sizeBytes]));
+  /**
+   * Confirms the files are still exactly the unit the scan recorded: regular
+   * files (never symlinks) in a folder that still resolves inside the media
+   * root, whose content fingerprint matches the tracked unit fingerprint.
+   * Returns the identity (device + inode) of each file for the rename step.
+   */
+  async #verifyOnDisk(unit: TrackedUnitRecord, plan: CuratedRenamePlan): Promise<Map<FileRole, FileIdentity>> {
+    const identities = new Map<FileRole, FileIdentity>();
+    const fileHashes = new Map<FileRole, string>();
+
+    let realRoot: string;
+    try {
+      realRoot = await this.#fileSystem.realpath(this.#config.mediaRoot);
+    } catch {
+      throw conflict('the media root cannot be read; check that it is mounted');
+    }
 
     for (const file of plan.files) {
-      const expectedSize = sizeByRole.get(file.role);
-      if (expectedSize === undefined) {
-        throw conflict(`the ${file.role} file of this unit is no longer tracked`);
+      const absPath = absolutePathFromRelative(this.#config.mediaRoot, file.oldRelPath);
+
+      let realDir: string;
+      try {
+        realDir = await this.#fileSystem.realpath(path.dirname(absPath));
+      } catch (error) {
+        if (isMissingFileError(error)) throw conflict(`the file is no longer on disk: ${file.oldRelPath}`);
+        throw conflict(`cannot read the folder of: ${file.oldRelPath}`);
+      }
+      if (!isPathInsideRoot(realRoot, realDir)) {
+        throw conflict(`the folder of this file now resolves outside the media root: ${file.oldRelPath}`);
       }
 
-      const absPath = absolutePathFromRelative(this.#config.mediaRoot, file.oldRelPath);
-      let stats: { isFile(): boolean; size: number };
+      let stats: Awaited<ReturnType<CurationFileSystem['lstat']>>;
       try {
-        stats = await this.#fileSystem.lstat(absPath);
+        stats = await this.#fileSystem.lstat(absPath, { bigint: true });
       } catch (error) {
         if (isMissingFileError(error)) {
           throw conflict(`the file is no longer on disk: ${file.oldRelPath}`);
         }
         throw conflict(`cannot read the file: ${file.oldRelPath}`);
       }
-
-      if (!stats.isFile()) {
+      if (!stats.isFile() || stats.isSymbolicLink()) {
         throw conflict(`the path is not a regular file: ${file.oldRelPath}`);
       }
-      if (stats.size !== expectedSize) {
-        throw conflict(
-          `the file changed since it was scanned (expected ${expectedSize} bytes, found ${stats.size}): ${file.oldRelPath}`,
-        );
+      identities.set(file.role, { dev: stats.dev, ino: stats.ino });
+
+      try {
+        const fingerprint = await hashFileFingerprint(absPath, this.#config.fingerprintChunkBytes);
+        fileHashes.set(file.role, fingerprint.fileHash);
+      } catch {
+        throw conflict(`cannot read the file: ${file.oldRelPath}`);
       }
     }
+
+    const singleHash = fileHashes.get('single');
+    const audioHash = fileHashes.get('audio');
+    const sidecarHash = fileHashes.get('sidecar');
+    const actual =
+      unit.mediaKind === 'pair'
+        ? audioHash === undefined || sidecarHash === undefined
+          ? null
+          : pairUnitFingerprint(audioHash, sidecarHash)
+        : singleHash === undefined
+          ? null
+          : singleUnitFingerprint(singleHash);
+    if (actual !== unit.unitFingerprint) {
+      throw conflict('the files changed since the last scan; rescan the library, then review this item again');
+    }
+
+    return identities;
   }
 
-  /** Refuses a rename that would overwrite or fight another tracked unit. */
-  async #verifyCollisions(unit: TrackedUnitRecord, plan: CuratedRenamePlan): Promise<void> {
+  /** Refuses a rename that would overwrite or fight another file or tracked unit. */
+  async #verifyCollisions(
+    unit: TrackedUnitRecord,
+    plan: CuratedRenamePlan,
+    identities: ReadonlyMap<FileRole, FileIdentity>,
+  ): Promise<void> {
     const units = this.#repository.listUnits();
     const targets = new Set<string>();
 
     for (const file of plan.files) {
       if (file.oldRelPath === file.newRelPath) continue;
 
-      const fromAbs = absolutePathFromRelative(this.#config.mediaRoot, file.oldRelPath);
       const toAbs = absolutePathFromRelative(this.#config.mediaRoot, file.newRelPath);
 
       if (targets.has(toAbs.toLowerCase())) {
@@ -491,8 +563,12 @@ export class CurationService {
       }
       targets.add(toAbs.toLowerCase());
 
-      const caseOnlySelfRename = file.caseOnly && fromAbs.toLowerCase() === toAbs.toLowerCase();
-      if (!caseOnlySelfRename && (await this.#exists(toAbs))) {
+      // A case-only rename finds its own source on a case-insensitive
+      // filesystem; any other file under that name is a real collision.
+      const occupant = await this.#identityAt(toAbs);
+      const source = identities.get(file.role);
+      const ownSourceOnly = file.caseOnly && occupant !== null && source !== undefined && sameIdentity(occupant, source);
+      if (occupant !== null && !ownSourceOnly) {
         throw conflict(`a file with the curated name already exists: ${file.newRelPath}`);
       }
 
@@ -510,12 +586,12 @@ export class CurationService {
     }
   }
 
-  async #exists(absPath: string): Promise<boolean> {
+  async #identityAt(absPath: string): Promise<FileIdentity | null> {
     try {
-      await this.#fileSystem.lstat(absPath);
-      return true;
+      const stats = await this.#fileSystem.lstat(absPath, { bigint: true });
+      return { dev: stats.dev, ino: stats.ino };
     } catch (error) {
-      if (isMissingFileError(error)) return false;
+      if (isMissingFileError(error)) return null;
       throw conflict(`cannot check whether the target path exists: ${path.basename(absPath)}`);
     }
   }
@@ -579,31 +655,18 @@ export class CurationService {
   }
 
   /** Best-effort reverse of a completed rename batch (used when the DB update fails). */
-  async #rollbackRenames(plan: CuratedRenamePlan): Promise<void> {
-    const inverse = plan.files
-      .filter((file) => file.oldRelPath !== file.newRelPath)
-      .map((file) => {
-        const fromAbs = absolutePathFromRelative(this.#config.mediaRoot, file.newRelPath);
-        const toAbs = absolutePathFromRelative(this.#config.mediaRoot, file.oldRelPath);
-        return {
-          role: file.role,
-          fromAbs,
-          toAbs,
-          caseOnly: fromAbs.toLowerCase() === toAbs.toLowerCase(),
-        };
-      });
-
-    try {
-      await executeRenames(this.#fileSystem, inverse);
+  async #rollbackRenames(performed: readonly PerformedRename[]): Promise<void> {
+    const errors = await rollbackRenames(this.#fileSystem, performed);
+    if (errors.length === 0) {
       this.#logger.warn('rolled back curated renames after a database failure', {
-        files: inverse.length,
+        files: performed.length,
       });
-    } catch (error) {
-      this.#logger.error('could not roll back curated renames; manual repair needed', {
-        files: inverse.map((file) => `${file.fromAbs} -> ${file.toAbs}`),
-        error: describeError(error),
-      });
+      return;
     }
+    this.#logger.error('could not roll back curated renames; manual repair needed', {
+      files: performed.map((step) => `${step.fromAbs} -> ${step.toAbs}`),
+      errors,
+    });
   }
 
   #recordFailure(queueId: number, message: string): void {

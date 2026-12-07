@@ -41,11 +41,14 @@ async function makeTempDir(t: TestContext): Promise<string> {
   return dir;
 }
 
-test('toPosixPath converts Windows separators', () => {
-  assert.equal(toPosixPath('a\\b\\c.mp3'), 'a/b/c.mp3');
-  assert.equal(toPosixPath('a/b/c.mp3'), 'a/b/c.mp3');
-  assert.equal(toPosixPath('C:\\Media\\Artist - Song.mp4'), 'C:/Media/Artist - Song.mp4');
-  assert.equal(toPosixPath(''), '');
+test('toPosixPath converts Windows separators only on Windows', () => {
+  assert.equal(toPosixPath('a\\b\\c.mp3', '\\'), 'a/b/c.mp3');
+  assert.equal(toPosixPath('a/b/c.mp3', '\\'), 'a/b/c.mp3');
+  assert.equal(toPosixPath('C:\\Media\\Artist - Song.mp4', '\\'), 'C:/Media/Artist - Song.mp4');
+  assert.equal(toPosixPath('', '\\'), '');
+  // On POSIX a backslash is part of the file name ("AC\DC - Song.mp3").
+  assert.equal(toPosixPath('AC\\DC - Song.mp3', '/'), 'AC\\DC - Song.mp3');
+  assert.equal(toPosixPath('a/b/c.mp3', '/'), 'a/b/c.mp3');
 });
 
 test('normalizeRelativePath produces normalized POSIX relative paths', () => {
@@ -54,7 +57,10 @@ test('normalizeRelativePath produces normalized POSIX relative paths', () => {
   assert.equal(normalizeRelativePath('./a/b.mp3'), 'a/b.mp3');
   assert.equal(normalizeRelativePath('/a/b.mp3'), 'a/b.mp3');
   assert.equal(normalizeRelativePath('a//b///c.mp3'), 'a/b/c.mp3');
-  assert.equal(normalizeRelativePath('a\\b\\c.mp3'), 'a/b/c.mp3');
+  assert.equal(
+    normalizeRelativePath('a\\b\\c.mp3'),
+    path.sep === '\\' ? 'a/b/c.mp3' : 'a\\b\\c.mp3',
+  );
   assert.equal(normalizeRelativePath('a/b/'), 'a/b');
 });
 
@@ -152,7 +158,13 @@ test('absolutePathFromRelative round-trips and rejects escaping paths', async (t
   assert.equal(relativePathFromAbsolute(root, absolute), 'sub/Artist - Song.mp3');
 
   assert.throws(() => absolutePathFromRelative(root, ''), RangeError);
-  assert.throws(() => absolutePathFromRelative(root, '..\\outside.mp3'), RangeError);
+  assert.throws(() => absolutePathFromRelative(root, '../outside.mp3'), RangeError);
+  if (path.sep === '\\') {
+    assert.throws(() => absolutePathFromRelative(root, '..\\outside.mp3'), RangeError);
+  } else {
+    // A POSIX file may literally be named "..\outside.mp3"; it stays inside the root.
+    assert.equal(absolutePathFromRelative(root, '..\\outside.mp3'), path.join(root, '..\\outside.mp3'));
+  }
 });
 
 test('equalsIgnoreCase compares without assuming filesystem case sensitivity', () => {

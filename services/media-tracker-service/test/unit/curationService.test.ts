@@ -252,14 +252,17 @@ test('a live advisory lock rejects a concurrent approval', async (t) => {
 });
 
 test('a failed rename rolls the first file back and keeps the queue pending', async (t) => {
-  let renameCalls = 0;
+  let linkCalls = 0;
   const realFs = fs;
   const failingFs: CurationFileSystem = {
-    lstat: (filePath) => realFs.lstat(filePath),
-    async rename(oldPath, newPath) {
-      renameCalls += 1;
-      if (renameCalls === 2) throw new Error('injected rename failure');
-      await realFs.rename(oldPath, newPath);
+    lstat: (filePath, options) => realFs.lstat(filePath, options),
+    realpath: (filePath) => realFs.realpath(filePath),
+    rename: (oldPath, newPath) => realFs.rename(oldPath, newPath),
+    unlink: (filePath) => realFs.unlink(filePath),
+    async link(existingPath, newPath) {
+      linkCalls += 1;
+      if (linkCalls === 2) throw Object.assign(new Error('injected link failure'), { code: 'EIO' });
+      await realFs.link(existingPath, newPath);
     },
   };
 
@@ -278,14 +281,129 @@ test('a failed rename rolls the first file back and keeps the queue pending', as
 
   await assert.rejects(
     s.curation.approve(queue.queueId, { artist: 'Artist', title: 'New Song' }, 'admin'),
-    (error: unknown) => assertAppError(error, 500, /injected rename failure/),
+    (error: unknown) => assertAppError(error, 500, /injected link failure/),
   );
 
   assert.deepEqual(await listNames(s.mediaRoot), ['old.cdg', 'old.mp3']);
   assert.equal(s.repository.getUnit(unit.id)?.currentRelPath, 'old.mp3');
   const item = s.repository.getCurationItem(queue.queueId);
   assert.equal(item?.status, 'pending');
-  assert.match(item?.notes ?? '', /injected rename failure/);
+  assert.match(item?.notes ?? '', /injected link failure/);
+});
+
+test('an approval refuses files whose content changed since the scan', async (t) => {
+  const s = await setup();
+  t.after(() => s.cleanup());
+
+  const { unit, trackedMediaId } = seedUnit(s.repository, {
+    primaryRelPath: 'old.mp4',
+    primaryContent: 'scanned content',
+  });
+  await materializeUnit(s.mediaRoot, s.repository, trackedMediaId);
+  // Same size, different bytes: a size check alone would not notice.
+  await fs.writeFile(path.join(s.mediaRoot, 'old.mp4'), 'swapped content');
+
+  const queue = await s.curation.enqueueNewUnit(unit, 'Artist', 'Song');
+  await assert.rejects(
+    s.curation.approve(queue.queueId, { artist: 'Artist', title: 'Song' }, 'admin'),
+    (error: unknown) => assertAppError(error, 409, /changed since the last scan/),
+  );
+
+  assert.deepEqual(await listNames(s.mediaRoot), ['old.mp4']);
+  assert.equal(await fs.readFile(path.join(s.mediaRoot, 'old.mp4'), 'utf8'), 'swapped content');
+});
+
+test('two approvals cannot claim the same curated name', async (t) => {
+  const s = await setup();
+  t.after(() => s.cleanup());
+
+  const first = seedUnit(s.repository, { primaryRelPath: 'first.mp4', primaryContent: 'first video' });
+  const second = seedUnit(s.repository, { primaryRelPath: 'second.mp4', primaryContent: 'second video' });
+  await materializeUnit(s.mediaRoot, s.repository, first.trackedMediaId);
+  await materializeUnit(s.mediaRoot, s.repository, second.trackedMediaId);
+  const firstItem = await s.curation.enqueueNewUnit(first.unit, null, null);
+  const secondItem = await s.curation.enqueueNewUnit(second.unit, null, null);
+
+  const results = await Promise.allSettled([
+    s.curation.approve(firstItem.queueId, { artist: 'Artist', title: 'Song' }, 'admin'),
+    s.curation.approve(secondItem.queueId, { artist: 'Artist', title: 'Song' }, 'admin'),
+  ]);
+
+  assert.deepEqual(
+    results.map((result) => result.status).sort(),
+    ['fulfilled', 'rejected'],
+  );
+  const rejected = results.find((result) => result.status === 'rejected');
+  assert.ok(rejected?.status === 'rejected');
+  assertAppError(rejected.reason, 409);
+
+  const names = await listNames(s.mediaRoot);
+  assert.equal(names.length, 2);
+  assert.ok(names.includes('Artist - Song.mp4'));
+  const contents = await Promise.all(names.map((name) => fs.readFile(path.join(s.mediaRoot, name), 'utf8')));
+  assert.deepEqual(contents.sort(), ['first video', 'second video']);
+});
+
+test('a case-only approval never replaces a distinct file that already uses the name', async (t) => {
+  const s = await setup();
+  t.after(() => s.cleanup());
+
+  // Only meaningful on a case-sensitive filesystem, where both spellings can coexist.
+  await fs.writeFile(path.join(s.mediaRoot, 'probe'), '');
+  const caseInsensitive = await fs
+    .access(path.join(s.mediaRoot, 'PROBE'))
+    .then(() => true)
+    .catch(() => false);
+  await fs.unlink(path.join(s.mediaRoot, 'probe'));
+  if (caseInsensitive) {
+    t.skip('the temp filesystem is case-insensitive');
+    return;
+  }
+
+  const { unit, trackedMediaId } = seedUnit(s.repository, {
+    primaryRelPath: 'artist - song.mp3',
+    primaryContent: 'tracked audio',
+  });
+  await materializeUnit(s.mediaRoot, s.repository, trackedMediaId);
+  await fs.writeFile(path.join(s.mediaRoot, 'Artist - Song.mp3'), 'not tracked yet');
+
+  const queue = await s.curation.enqueueNewUnit(unit, 'artist', 'song');
+  await assert.rejects(
+    s.curation.approve(queue.queueId, { artist: 'Artist', title: 'Song' }, 'admin'),
+    (error: unknown) => assertAppError(error, 409, /already exists/),
+  );
+
+  assert.equal(await fs.readFile(path.join(s.mediaRoot, 'artist - song.mp3'), 'utf8'), 'tracked audio');
+  assert.equal(await fs.readFile(path.join(s.mediaRoot, 'Artist - Song.mp3'), 'utf8'), 'not tracked yet');
+});
+
+test('an approval refuses a folder that now resolves outside the media root', async (t) => {
+  const s = await setup();
+  t.after(() => s.cleanup());
+
+  const { unit, trackedMediaId } = seedUnit(s.repository, {
+    primaryRelPath: 'sub/old.mp4',
+    primaryContent: 'video',
+  });
+  await materializeUnit(s.mediaRoot, s.repository, trackedMediaId);
+
+  // Replace the scanned folder with a link to a folder outside the library.
+  const outside = path.join(s.root, 'outside');
+  await fs.rename(path.join(s.mediaRoot, 'sub'), outside);
+  try {
+    await fs.symlink(outside, path.join(s.mediaRoot, 'sub'), process.platform === 'win32' ? 'junction' : 'dir');
+  } catch (error) {
+    t.skip(`cannot create a directory link here: ${error instanceof Error ? error.message : String(error)}`);
+    return;
+  }
+
+  const queue = await s.curation.enqueueNewUnit(unit, 'Artist', 'Song');
+  await assert.rejects(
+    s.curation.approve(queue.queueId, { artist: 'Artist', title: 'Song' }, 'admin'),
+    (error: unknown) => assertAppError(error, 409, /outside the media root/),
+  );
+
+  assert.deepEqual(await listNames(outside), ['old.mp4']);
 });
 
 test('skip, unskip and reopen keep history', async (t) => {
