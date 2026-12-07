@@ -4,7 +4,7 @@
 FROM node:26-bookworm-slim AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --no-audit --no-fund
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
 # ---- build ------------------------------------------------------------------
 FROM node:26-bookworm-slim AS build
@@ -35,8 +35,12 @@ COPY --from=build /app/dist ./dist
 COPY package.json ./
 COPY public ./public
 
+# The application stays root-owned and read-only for the runtime user. The media
+# folder is a bind mount owned by PUID/PGID; the scratch folder is sticky and
+# world-writable like /tmp, so any PUID can create its private job directories.
 RUN mkdir -p /mnt/karaoke /tmp/karaoke-provider \
- && chown -R node:node /app /mnt/karaoke /tmp/karaoke-provider
+ && chown node:node /mnt/karaoke \
+ && chmod 1777 /tmp/karaoke-provider
 
 USER node
 EXPOSE 3030
