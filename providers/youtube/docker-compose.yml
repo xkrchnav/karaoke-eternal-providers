@@ -34,6 +34,11 @@ services:
       YTDLP_COOKIES_FILE: ${YTDLP_COOKIES_FILE:-}
       YTDLP_PO_TOKEN_PROVIDER_URL: ${YTDLP_PO_TOKEN_PROVIDER_URL:-}
       MAX_CONCURRENT_DOWNLOADS: ${MAX_CONCURRENT_DOWNLOADS:-2}
+      # Optional media tracker (see .env.example); empty disables the filter.
+      MEDIA_TRACKER_URL: ${MEDIA_TRACKER_URL:-}
+      MEDIA_TRACKER_TOKEN: ${MEDIA_TRACKER_TOKEN:-}
+      MEDIA_TRACKER_TIMEOUT_MS: ${MEDIA_TRACKER_TIMEOUT_MS:-1500}
+      MEDIA_TRACKER_CACHE_TTL_MS: ${MEDIA_TRACKER_CACHE_TTL_MS:-60000}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:
       - ./media:/mnt/karaoke

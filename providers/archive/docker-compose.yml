@@ -32,6 +32,11 @@ services:
       API_KEY: ${API_KEY:-}
       MAX_CONCURRENT_DOWNLOADS: ${MAX_CONCURRENT_DOWNLOADS:-2}
       CATALOG_TTL_MS: ${CATALOG_TTL_MS:-21600000}
+      # Optional media tracker (see .env.example); empty disables the filter.
+      MEDIA_TRACKER_URL: ${MEDIA_TRACKER_URL:-}
+      MEDIA_TRACKER_TOKEN: ${MEDIA_TRACKER_TOKEN:-}
+      MEDIA_TRACKER_TIMEOUT_MS: ${MEDIA_TRACKER_TIMEOUT_MS:-1500}
+      MEDIA_TRACKER_CACHE_TTL_MS: ${MEDIA_TRACKER_CACHE_TTL_MS:-60000}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:
       - ./media:/mnt/karaoke
