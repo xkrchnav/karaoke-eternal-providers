@@ -167,7 +167,7 @@ export function createApiServer(options: ApiServerOptions): ApiServer {
   });
 
   // --- Public tracker API --------------------------------------------------
-  app.use(createApiRoutes({ service: options.service }));
+  app.use(createApiRoutes({ service: options.service, feedToken: config.feedToken }));
 
   // JSON 404 for anything not matched by a route.
   app.use((_request: Request, response: Response) => {

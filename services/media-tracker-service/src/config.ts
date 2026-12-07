@@ -42,6 +42,8 @@ export const DEFAULT_FILENAME_MAX_LENGTH = 180;
 export const DEFAULT_ARTIST_SUGGEST_MIN_CHARS = 3;
 /** A session secret shorter than this is rejected when the admin UI is enabled. */
 export const MIN_SESSION_SECRET_LENGTH = 32;
+/** A provider feed token shorter than this is rejected. */
+export const MIN_FEED_TOKEN_LENGTH = 16;
 
 /**
  * True when someone can curate: an admin account is configured, or the
@@ -222,6 +224,13 @@ export function loadConfig(env: Env = process.env): Config {
     );
   }
 
+  const feedToken = readString(env, 'TRACKER_FEED_TOKEN') ?? null;
+  if (feedToken !== null && (feedToken.length < MIN_FEED_TOKEN_LENGTH || /\s/.test(feedToken))) {
+    throw new Error(
+      `Invalid TRACKER_FEED_TOKEN: use a random value of at least ${MIN_FEED_TOKEN_LENGTH} characters without spaces`,
+    );
+  }
+
   return {
     mediaRoot: path.resolve(readString(env, 'MEDIA_ROOT') ?? DEFAULT_MEDIA_ROOT),
     trackerDbPath: path.resolve(readString(env, 'TRACKER_DB_PATH') ?? DEFAULT_TRACKER_DB_PATH),
@@ -243,6 +252,7 @@ export function loadConfig(env: Env = process.env): Config {
     sessionAbsoluteTtlMs,
     sessionCookieName,
     secureCookies: readBoolean(env, 'TRACKER_SECURE_COOKIES', false),
+    feedToken,
     autoApproveKnownArtists: readBoolean(env, 'AUTO_APPROVE_KNOWN_ARTISTS', true),
     autoApproveBlocklist: readBlocklist(env, 'AUTO_APPROVE_BLOCKLIST'),
     filenameForbiddenChars: forbidden,

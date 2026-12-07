@@ -23,6 +23,7 @@ import { readCookie } from '../auth/authService.js';
 import type { AuthService, LoginResult } from '../auth/authService.js';
 import type { CurationService } from '../curation/curationService.js';
 import { AppError, badRequest, notFound, unauthorized } from '../errors.js';
+import { readRenameLimit } from './routes.js';
 import type {
   AdminMe,
   AdminSession,
@@ -302,6 +303,33 @@ export function createAdminRoutes(options: AdminRoutesOptions): ExpressRouter {
   });
 
   // --- Operations ----------------------------------------------------------
+
+  /** Scan state for the "Rescan library" control (and anything else operational). */
+  router.get('/status', (_request, response) => {
+    response.status(200).json(tracker.getStatus());
+  });
+
+  /** Starts a full media-root scan; 409 while one is already running. */
+  router.post('/rescan', (_request, response) => {
+    const result = tracker.triggerRescan();
+    if (!result.started) {
+      response.status(409).json({ error: 'a scan is already running', started: false, reason: result.reason });
+      return;
+    }
+    response.status(202).json({ started: true, reason: null });
+  });
+
+  router.get('/reports/renames', (request, response) => {
+    response.status(200).json({ renames: tracker.listRenames(readRenameLimit(request)) });
+  });
+
+  router.get('/reports/conflicts', (_request, response) => {
+    response.status(200).json(tracker.listConflicts());
+  });
+
+  router.get('/reports/incomplete', (_request, response) => {
+    response.status(200).json(tracker.listIncomplete());
+  });
 
   router.post('/rescan/:trackedMediaId', (request, response) => {
     const trackedMediaId = readIdParameter(request, 'trackedMediaId');

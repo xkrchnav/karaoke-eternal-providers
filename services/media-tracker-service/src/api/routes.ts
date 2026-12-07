@@ -5,18 +5,26 @@
  * rules, reports and scan state all live in `service.ts`. This module owns URL
  * parsing, query-parameter validation and response shaping.
  *
+ * The `/api/tracked/*` reads describe the library, so they require
+ * `Authorization: Bearer <TRACKER_FEED_TOKEN>` when a feed token is configured.
+ * Reports and manual rescans are operator actions and live in the admin API.
+ *
  * All error responses are JSON (`{ "error": "..." }`) so provider clients can
  * degrade gracefully on any non-2xx status.
  */
 
+import { createHash, timingSafeEqual } from 'node:crypto';
+
 import { Router } from 'express';
-import type { Request, Router as ExpressRouter } from 'express';
+import type { Request, RequestHandler, Router as ExpressRouter } from 'express';
 
 import { AppError } from '../errors.js';
 import type { LookupQuery, MediaTrackerService } from '../types.js';
 
 export interface ApiRoutesOptions {
   service: MediaTrackerService;
+  /** `TRACKER_FEED_TOKEN`; `null` leaves the provider reads open (trusted networks only). */
+  feedToken?: string | null;
 }
 
 /** A handled HTTP error with a safe, client-facing message. */
@@ -63,7 +71,7 @@ function requiredQueryString(request: Request, name: string): string {
   return value;
 }
 
-function readRenameLimit(request: Request): number {
+export function readRenameLimit(request: Request): number {
   const raw = optionalQueryString(request, 'limit', 16);
   if (raw === undefined) return DEFAULT_RENAME_LIMIT;
   if (!/^\d+$/.test(raw)) {
@@ -115,20 +123,44 @@ const ENDPOINT_INDEX = [
   'Fingerprint:    GET  /api/tracked/by-fingerprint?fingerprint=...',
   'Lookup:         GET  /api/tracked/lookup?artist=...&title=...&filename=...',
   'Original names: GET  /api/tracked/original-names',
-  'Rescan:         POST /api/rescan',
-  'Renames:        GET  /api/reports/renames?limit=...',
-  'Conflicts:      GET  /api/reports/conflicts',
-  'Incomplete:     GET  /api/reports/incomplete',
+  '                (Authorization: Bearer <TRACKER_FEED_TOKEN> when a feed token is configured)',
   '',
   'Admin UI:       GET  /admin/ (requires TRACKER_ADMIN_PASSWORD_HASH)',
-  'Admin API:      /admin/api/*',
+  'Admin API:      /admin/api/* (admin session), including:',
+  'Rescan:         POST /admin/api/rescan',
+  'Scan status:    GET  /admin/api/status',
+  'Renames:        GET  /admin/api/reports/renames?limit=...',
+  'Conflicts:      GET  /admin/api/reports/conflicts',
+  'Incomplete:     GET  /admin/api/reports/incomplete',
   '',
 ].join('\n');
+
+function sha256(value: string): Buffer {
+  return createHash('sha256').update(value).digest();
+}
+
+/** Bearer check for the provider reads; compares digests so the token length does not leak. */
+function feedTokenGuard(feedToken: string | null): RequestHandler {
+  const expected = feedToken === null ? null : sha256(feedToken);
+  return (request, response, next) => {
+    if (expected === null) {
+      next();
+      return;
+    }
+    const match = /^Bearer\s+(\S+)$/i.exec((request.get('authorization') ?? '').trim());
+    if (match?.[1] !== undefined && timingSafeEqual(sha256(match[1]), expected)) {
+      next();
+      return;
+    }
+    response.status(401).set('WWW-Authenticate', 'Bearer').json({ error: 'a valid feed token is required' });
+  };
+}
 
 /** Builds the router mounted at `/` by `createApiServer`. */
 export function createApiRoutes(options: ApiRoutesOptions): ExpressRouter {
   const { service } = options;
   const router = Router();
+  const requireFeedToken = feedTokenGuard(options.feedToken ?? null);
 
   // Plain-text endpoint index, mirroring the other services in the monorepo.
   router.get('/', (_request, response) => {
@@ -141,45 +173,27 @@ export function createApiRoutes(options: ApiRoutesOptions): ExpressRouter {
     response.status(200).json(service.getStatus());
   });
 
-  router.get('/api/tracked/by-fingerprint', (request, response) => {
+  router.get('/api/tracked/by-fingerprint', requireFeedToken, (request, response) => {
     const fingerprint = requiredQueryString(request, 'fingerprint');
     response.status(200).json(service.lookup({ fingerprint }));
   });
 
-  router.get('/api/tracked/lookup', (request, response) => {
+  router.get('/api/tracked/lookup', requireFeedToken, (request, response) => {
     response.status(200).json(service.lookup(readLookupQuery(request)));
   });
 
-  router.get('/api/tracked/original-names', (_request, response) => {
+  router.get('/api/tracked/original-names', requireFeedToken, (_request, response) => {
     response.status(200).json(service.getOriginalNames());
   });
 
-  router.post('/api/rescan', (_request, response) => {
-    const result = service.triggerRescan();
-
-    if (result.started) {
-      response.status(202).json(result);
-      return;
-    }
-
-    response.status(409).json({
-      error: 'scan already running',
-      started: result.started,
-      reason: result.reason,
-    });
+  // Operator actions moved behind the admin session; tell old scripts where.
+  router.all('/api/rescan', (_request, response) => {
+    response.status(410).json({ error: 'moved to POST /admin/api/rescan (admin session required)' });
   });
-
-  router.get('/api/reports/renames', (request, response) => {
-    const limit = readRenameLimit(request);
-    response.status(200).json({ renames: service.listRenames(limit) });
-  });
-
-  router.get('/api/reports/conflicts', (_request, response) => {
-    response.status(200).json(service.listConflicts());
-  });
-
-  router.get('/api/reports/incomplete', (_request, response) => {
-    response.status(200).json(service.listIncomplete());
+  router.all('/api/reports/:report', (request, response) => {
+    response
+      .status(410)
+      .json({ error: `moved to GET /admin/api/reports/${String(request.params['report'])} (admin session required)` });
   });
 
   return router;

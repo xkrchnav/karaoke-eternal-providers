@@ -57,6 +57,13 @@ async function main(): Promise<void> {
     );
   }
 
+  if (config.feedToken === null) {
+    logger.warn(
+      'TRACKER_FEED_TOKEN is not set: anyone who can reach this port can read the library from /api/tracked/*. ' +
+        'Keep the port on a trusted network, or set TRACKER_FEED_TOKEN here and MEDIA_TRACKER_TOKEN in the providers.',
+    );
+  }
+
   const repository = openTrackerRepository({ dbPath: config.trackerDbPath, logger });
   const scanner = new MediaRootScanner(config, logger);
   const curation = new CurationService({ config, repository, logger });

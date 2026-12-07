@@ -35,7 +35,9 @@ interface Harness {
   close(): Promise<void>;
 }
 
-async function setup(options: { admin?: boolean; anonymous?: boolean } = {}): Promise<Harness> {
+async function setup(
+  options: { admin?: boolean; anonymous?: boolean; feedToken?: string } = {},
+): Promise<Harness> {
   const root = await makeTempDir();
   const mediaRoot = path.join(root, 'media');
   const adminDist = path.join(root, 'admin-dist');
@@ -57,6 +59,7 @@ async function setup(options: { admin?: boolean; anonymous?: boolean } = {}): Pr
         }
       : {}),
     ...(options.anonymous === true ? { UNSAFE_ANONYMOUS: 'true' } : {}),
+    ...(options.feedToken === undefined ? {} : { TRACKER_FEED_TOKEN: options.feedToken }),
   });
 
   const logger = createLogger('silent');
@@ -137,6 +140,80 @@ test('public health and tracker endpoints work without auth', async (t) => {
   const lookup = await fetch(`${h.baseUrl}/api/tracked/lookup?filename=Original.mp4`);
   assert.equal(lookup.status, 200);
   assert.equal((await json<Record<string, unknown>>(lookup))['tracked'], true);
+
+  // Operator actions are no longer public; old scripts get a pointer instead.
+  const rescan = await fetch(`${h.baseUrl}/api/rescan`, { method: 'POST' });
+  assert.equal(rescan.status, 410);
+  assert.match((await json<{ error: string }>(rescan)).error, /\/admin\/api\/rescan/);
+  const renames = await fetch(`${h.baseUrl}/api/reports/renames`);
+  assert.equal(renames.status, 410);
+  assert.match((await json<{ error: string }>(renames)).error, /\/admin\/api\/reports\/renames/);
+});
+
+test('the provider reads require the feed token when one is configured', async (t) => {
+  const feedToken = 'feed-token-0123456789';
+  const h = await setup({ feedToken });
+  t.after(() => h.close());
+
+  await writeMediaFile(path.join(h.root, 'media'), 'Original.mp4', 'video-bytes');
+  await h.service.runScan();
+
+  for (const route of [
+    '/api/tracked/original-names',
+    '/api/tracked/lookup?filename=Original.mp4',
+    '/api/tracked/by-fingerprint?fingerprint=abc',
+  ]) {
+    const anonymous = await fetch(`${h.baseUrl}${route}`);
+    assert.equal(anonymous.status, 401, route);
+    assert.equal(anonymous.headers.get('www-authenticate'), 'Bearer');
+
+    const wrong = await fetch(`${h.baseUrl}${route}`, { headers: { authorization: 'Bearer wrong-token-value' } });
+    assert.equal(wrong.status, 401, route);
+
+    const allowed = await fetch(`${h.baseUrl}${route}`, { headers: { authorization: `Bearer ${feedToken}` } });
+    assert.equal(allowed.status, 200, route);
+  }
+
+  // Health stays open for container health checks.
+  assert.equal((await fetch(`${h.baseUrl}/health`)).status, 200);
+});
+
+test('reports, scan status and library rescans need an admin session', async (t) => {
+  const h = await setup();
+  t.after(() => h.close());
+
+  await writeMediaFile(path.join(h.root, 'media'), 'lonely.mp3', 'audio only');
+  await h.service.runScan();
+
+  for (const route of ['/admin/api/status', '/admin/api/reports/renames', '/admin/api/reports/incomplete']) {
+    assert.equal((await fetch(`${h.baseUrl}${route}`)).status, 401, route);
+  }
+  const anonymousRescan = await fetch(`${h.baseUrl}/admin/api/rescan`, {
+    method: 'POST',
+    headers: { 'x-requested-with': 'XMLHttpRequest' },
+  });
+  assert.equal(anonymousRescan.status, 401);
+
+  const cookie = await login(h);
+  const status = await fetch(`${h.baseUrl}/admin/api/status`, { headers: { cookie } });
+  assert.equal(status.status, 200);
+  const state = await json<{ scanning: boolean; lastScan: unknown }>(status);
+  assert.equal(state.scanning, false);
+  assert.notEqual(state.lastScan, null);
+
+  const incomplete = await fetch(`${h.baseUrl}/admin/api/reports/incomplete`, { headers: { cookie } });
+  assert.equal(incomplete.status, 200);
+  assert.equal((await json<{ issues: unknown[] }>(incomplete)).issues.length, 1);
+
+  const renames = await fetch(`${h.baseUrl}/admin/api/reports/renames?limit=5`, { headers: { cookie } });
+  assert.deepEqual(await json<{ renames: unknown[] }>(renames), { renames: [] });
+
+  const rescan = await fetch(`${h.baseUrl}/admin/api/rescan`, {
+    method: 'POST',
+    headers: { cookie, 'x-requested-with': 'XMLHttpRequest' },
+  });
+  assert.equal(rescan.status, 202);
+  assert.deepEqual(await json<Record<string, unknown>>(rescan), { started: true, reason: null });
 });
 
 test('admin API requires a session and CSRF header', async (t) => {

@@ -198,6 +198,11 @@ export interface Config extends ScannerConfig {
   sessionCookieName: string;
   /** Always set the `Secure` cookie flag (enable behind a TLS terminator). */
   secureCookies: boolean;
+  /**
+   * Bearer token the providers must send to read `/api/tracked/*`, or `null`
+   * to leave those library reads open to anyone who can reach the tracker.
+   */
+  feedToken: string | null;
   autoApproveKnownArtists: boolean;
   /** Normalized artist keys that never auto-approve. */
   autoApproveBlocklist: string[];
