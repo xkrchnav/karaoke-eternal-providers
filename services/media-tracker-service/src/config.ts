@@ -8,7 +8,8 @@
  * There is deliberately no `DRY_RUN`/`ETERNAL_WRITE_ENABLED` pair any more: the
  * tracker never touches the Karaoke Eternal database. The only filesystem writes
  * are curated renames, and those happen only after an admin approval or a
- * known-artist auto-approval.
+ * known-artist auto-approval — and only while curation is enabled (see
+ * `curationEnabled`).
  */
 
 import path from 'node:path';
@@ -39,6 +40,15 @@ export const DEFAULT_FILENAME_MAX_LENGTH = 180;
 export const DEFAULT_ARTIST_SUGGEST_MIN_CHARS = 3;
 /** A session secret shorter than this is rejected when the admin UI is enabled. */
 export const MIN_SESSION_SECRET_LENGTH = 32;
+
+/**
+ * True when someone can curate: an admin account is configured, or the
+ * deliberately unsafe anonymous mode is on. Without it the tracker never
+ * writes to MEDIA_ROOT, not even through auto-approval of known artists.
+ */
+export function curationEnabled(config: Pick<Config, 'adminPasswordHash' | 'unsafeAnonymous'>): boolean {
+  return config.adminPasswordHash !== null || config.unsafeAnonymous;
+}
 
 type Env = Record<string, string | undefined>;
 

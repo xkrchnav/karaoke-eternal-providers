@@ -18,6 +18,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 
 import { AppError, conflict, isMissingFileError, notFound } from '../errors.js';
+import { curationEnabled } from '../config.js';
 import type { Logger } from '../logger.js';
 import { normalizeLookupKey } from '../normalize.js';
 import { hashFileFingerprint, pairUnitFingerprint, singleUnitFingerprint } from '../scanner/fingerprint.js';
@@ -105,11 +106,13 @@ export class CurationService {
   /**
    * Creates the review queue entry for a newly tracked unit.
    *
-   * When `AUTO_APPROVE_KNOWN_ARTISTS=true` and the parsed artist is a known,
-   * non-blocklisted artist, the unit is queued as `auto_approved` and the normal
-   * approval flow runs immediately with the stored display casing. A failing
-   * auto-approval falls back to `pending` with the reason in `notes`; it never
-   * hides the item from the admin.
+   * When curation is enabled, `AUTO_APPROVE_KNOWN_ARTISTS=true` and the parsed
+   * artist is a known, non-blocklisted artist, the unit is queued as
+   * `auto_approved` and the normal approval flow runs immediately with the
+   * stored display casing. A failing auto-approval falls back to `pending` with
+   * the reason in `notes`; it never hides the item from the admin. Without an
+   * admin (curation disabled) known artists kept in the database never cause a
+   * rename.
    */
   async enqueueNewUnit(
     unit: TrackedUnitRecord,
@@ -120,7 +123,12 @@ export class CurationService {
     let autoApprovalReason: string | null = null;
     let knownDisplayArtist: string | null = null;
 
-    if (this.#config.autoApproveKnownArtists && proposedArtist !== null && proposedTitle !== null) {
+    if (
+      this.#config.autoApproveKnownArtists &&
+      curationEnabled(this.#config) &&
+      proposedArtist !== null &&
+      proposedTitle !== null
+    ) {
       const artistKey = normalizeLookupKey(proposedArtist);
       const known = artistKey === '' ? null : this.#repository.findKnownArtistByKey(artistKey);
 
@@ -327,6 +335,10 @@ export class CurationService {
     reviewer: string,
     targetStatus: 'approved' | 'auto_approved',
   ): Promise<ApproveResult> {
+    if (!curationEnabled(this.#config)) {
+      throw new AppError(503, 'curation is disabled: configure an admin account to rename media');
+    }
+
     const item = this.#requireItem(queueId);
 
     const allowedFrom: readonly CurationStatus[] =

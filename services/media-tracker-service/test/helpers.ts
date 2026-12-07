@@ -51,6 +51,21 @@ export function testConfig(overrides: Record<string, string | undefined> = {}): 
   });
 }
 
+/**
+ * Environment that enables curation (an admin account is configured). The hash
+ * only has to look like an argon2 PHC string: these tests never log in with it.
+ */
+export const CURATION_ENV: Readonly<Record<string, string>> = {
+  TRACKER_ADMIN_PASSWORD_HASH: '$argon2id$v=19$m=65536,t=3,p=4$c2FsdHNhbHRzYWx0$aGFzaGhhc2hoYXNoaGFzaA',
+  TRACKER_SESSION_SECRET: 'test-session-secret-0123456789abcdef',
+};
+
+/** Overrides that remove the admin account again (curation disabled). */
+export const CURATION_DISABLED_ENV: Readonly<Record<string, undefined>> = {
+  TRACKER_ADMIN_PASSWORD_HASH: undefined,
+  TRACKER_SESSION_SECRET: undefined,
+};
+
 /** Opens a tracker repository at `dbPath` with a silent logger. */
 export function openTestRepository(dbPath: string): TrackerRepository {
   return openTrackerRepository({ dbPath });

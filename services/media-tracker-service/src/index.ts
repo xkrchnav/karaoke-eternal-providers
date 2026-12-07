@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 
 import { createApiServer } from './api/server.js';
 import { AuthService } from './auth/authService.js';
-import { loadConfig } from './config.js';
+import { curationEnabled, loadConfig } from './config.js';
 import { CurationService } from './curation/curationService.js';
 import { openTrackerRepository } from './db/trackerDb.js';
 import { createLogger } from './logger.js';
@@ -27,9 +27,9 @@ async function main(): Promise<void> {
     trackerDbPath: config.trackerDbPath,
     scanIntervalMs: config.scanIntervalMs,
     apiPort: config.apiPort,
-    adminConfigured: config.adminPasswordHash !== null || config.unsafeAnonymous,
+    adminConfigured: curationEnabled(config),
     unsafeAnonymous: config.unsafeAnonymous,
-    autoApproveKnownArtists: config.autoApproveKnownArtists,
+    autoApproveKnownArtists: config.autoApproveKnownArtists && curationEnabled(config),
   });
 
   try {
@@ -51,8 +51,9 @@ async function main(): Promise<void> {
     );
   } else if (config.adminPasswordHash === null) {
     logger.warn(
-      'TRACKER_ADMIN_PASSWORD_HASH is not set; the admin UI is disabled (503) and no files are curated. ' +
-        'Set TRACKER_ADMIN_PASSWORD_HASH and TRACKER_SESSION_SECRET to enable /admin; scanning and the provider feed keep working without them.',
+      'TRACKER_ADMIN_PASSWORD_HASH is not set; the admin UI is disabled (503) and the tracker never renames ' +
+        'files, not even auto-approvals of known artists. Set TRACKER_ADMIN_PASSWORD_HASH and ' +
+        'TRACKER_SESSION_SECRET to enable /admin; scanning and the provider feed keep working without them.',
     );
   }
 

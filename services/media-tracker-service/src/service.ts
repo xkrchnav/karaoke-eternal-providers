@@ -33,6 +33,7 @@ import {
 import { buildRenameEvents, detectFileRenames, recordRenameEvents } from './events/renameEvents.js';
 import type { Logger } from './logger.js';
 import { relativeDirName } from './scanner/pathUtils.js';
+import { curationEnabled } from './config.js';
 import type {
   Config,
   CurationItem,
@@ -233,8 +234,8 @@ export class TrackerService implements MediaTrackerService {
       scanning: this.scanning,
       mediaRoot: this.config.mediaRoot,
       trackerDbPath: this.config.trackerDbPath,
-      adminConfigured: this.config.adminPasswordHash !== null || this.config.unsafeAnonymous,
-      autoApproveKnownArtists: this.config.autoApproveKnownArtists,
+      adminConfigured: curationEnabled(this.config),
+      autoApproveKnownArtists: this.config.autoApproveKnownArtists && curationEnabled(this.config),
       lastScan: this.repository.getLastScanRun(),
       trackedUnits: this.repository.countUnits(),
       pendingCuration: this.curation.countPending(),

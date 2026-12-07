@@ -7,7 +7,7 @@ import { CurationService } from '../../src/curation/curationService.js';
 import type { CurationFileSystem } from '../../src/curation/curationService.js';
 import { AppError } from '../../src/errors.js';
 import { createLogger } from '../../src/logger.js';
-import { openTestRepository, makeTempDir, materializeUnit, removeTempDir, seedUnit, testConfig } from '../helpers.js';
+import { CURATION_DISABLED_ENV, CURATION_ENV, openTestRepository, makeTempDir, materializeUnit, removeTempDir, seedUnit, testConfig } from '../helpers.js';
 import type { Config, TrackerRepository } from '../../src/types.js';
 
 interface Setup {
@@ -28,6 +28,7 @@ async function setup(
   await fs.mkdir(mediaRoot, { recursive: true });
 
   const config = testConfig({
+    ...CURATION_ENV,
     MEDIA_ROOT: mediaRoot,
     TRACKER_DB_PATH: path.join(root, 'tracker.sqlite'),
     ...overrides,
@@ -459,6 +460,31 @@ test('auto-approval renames immediately when the artist is known', async (t) => 
   assert.deepEqual(await listNames(s.mediaRoot), ['Artist - A Song.mp3']);
   assert.equal(s.repository.getUnit(unit.id)?.currentRelPath, 'Artist - A Song.mp3');
   assert.equal(s.repository.findKnownArtistByKey('artist')?.approveCount, 2);
+});
+
+test('known artists never trigger a rename while curation is disabled', async (t) => {
+  const s = await setup({ ...CURATION_DISABLED_ENV, AUTO_APPROVE_KNOWN_ARTISTS: 'true' });
+  t.after(() => s.cleanup());
+
+  // A known artist kept in the database from an earlier admin session.
+  s.repository.recordArtistApproval('artist', 'Artist', new Date().toISOString());
+
+  const { unit, trackedMediaId } = seedUnit(s.repository, {
+    primaryRelPath: 'unknown file.mp3',
+    primaryContent: 'audio',
+  });
+  await materializeUnit(s.mediaRoot, s.repository, trackedMediaId);
+
+  const item = await s.curation.enqueueNewUnit(unit, 'Artist', 'A Song');
+
+  assert.equal(item.status, 'pending');
+  assert.equal(item.autoApprovalReason, null);
+  assert.deepEqual(await listNames(s.mediaRoot), ['unknown file.mp3']);
+  await assert.rejects(
+    s.curation.approve(item.queueId, { artist: 'Artist', title: 'A Song' }, 'admin'),
+    (error: unknown) => assertAppError(error, 503, /curation is disabled/),
+  );
+  assert.deepEqual(await listNames(s.mediaRoot), ['unknown file.mp3']);
 });
 
 test('the auto-approval blocklist keeps a known artist pending', async (t) => {

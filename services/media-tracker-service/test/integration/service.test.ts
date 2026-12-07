@@ -8,6 +8,8 @@ import { createLogger } from '../../src/logger.js';
 import { MediaRootScanner } from '../../src/scanner/scanner.js';
 import { TrackerService } from '../../src/service.js';
 import {
+  CURATION_DISABLED_ENV,
+  CURATION_ENV,
   makeTempDir,
   openTestRepository,
   removeTempDir,
@@ -32,6 +34,7 @@ async function setup(overrides: Record<string, string | undefined> = {}): Promis
   await fs.mkdir(mediaRoot, { recursive: true });
 
   const config = testConfig({
+    ...CURATION_ENV,
     MEDIA_ROOT: mediaRoot,
     TRACKER_DB_PATH: path.join(root, 'tracker.sqlite'),
     ...overrides,
@@ -310,6 +313,24 @@ test('rescanning without changes is idempotent', async (t) => {
   assert.equal(h.repository.countUnits(), 1);
   assert.equal(h.curation.listQueue({}).total, 1);
   assert.equal(h.repository.listRenameEvents(10).length, 0);
+});
+
+test('a scan with curation disabled never renames media, even for known artists', async (t) => {
+  const h = await setup({ ...CURATION_DISABLED_ENV, AUTO_APPROVE_KNOWN_ARTISTS: 'true' });
+  t.after(() => h.cleanup());
+
+  // A retained tracker database still remembers an approved artist.
+  h.repository.recordArtistApproval('artist', 'Artist', new Date().toISOString());
+  await writeMediaFile(h.mediaRoot, 'Artist_-_Song_name.mp3', 'audio content');
+  await writeMediaFile(h.mediaRoot, 'Artist_-_Song_name.cdg', 'lyrics content');
+
+  await scan(h);
+
+  assert.equal(h.curation.listApproved({}).total, 0);
+  assert.equal(h.curation.listQueue({}).total, 1);
+  assert.deepEqual((await fs.readdir(h.mediaRoot)).sort(), ['Artist_-_Song_name.cdg', 'Artist_-_Song_name.mp3']);
+  assert.equal(h.service.getStatus().autoApproveKnownArtists, false);
+  assert.equal(h.service.getOriginalNames().units.length, 1, 'the provider feed keeps working');
 });
 
 test('different media that shares one file with an approved pair does not inherit its approval', async (t) => {
