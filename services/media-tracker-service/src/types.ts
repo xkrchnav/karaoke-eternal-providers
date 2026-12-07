@@ -191,7 +191,10 @@ export interface Config extends ScannerConfig {
   adminPasswordHash: string | null;
   /** HMAC secret for session JWTs. Required when `adminPasswordHash` is set. */
   sessionSecret: string | null;
+  /** Idle lifetime of a session token; activity slides it forward. */
   sessionTtlMs: number;
+  /** Hard maximum lifetime of a session, however active it is. */
+  sessionAbsoluteTtlMs: number;
   sessionCookieName: string;
   /** Always set the `Secure` cookie flag (enable behind a TLS terminator). */
   secureCookies: boolean;
@@ -652,8 +655,14 @@ export interface MediaTrackerService {
 /** Admin session payload. */
 export interface AdminSession {
   username: string;
+  /** Server-side session id; `null` for the synthetic anonymous session. */
+  sessionId: string | null;
+  /** Unix seconds. */
   issuedAt: number;
+  /** Unix seconds; the current token's (idle) expiry. */
   expiresAt: number;
+  /** Unix seconds; the session never lasts beyond this, whatever the activity. */
+  absoluteExpiresAt: number;
 }
 
 /** What the admin SPA needs to know about the current session. */

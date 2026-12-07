@@ -29,6 +29,8 @@ export const DEFAULT_PAIRED_AUDIO_EXTS = ['.mp3', '.ogg', '.wav', '.flac', '.m4a
 export const DEFAULT_PAIRED_SIDECAR_EXTS = ['.cdg'];
 export const DEFAULT_ADMIN_USERNAME = 'admin';
 export const DEFAULT_SESSION_TTL_MS = 8 * 60 * 60 * 1_000;
+/** Default hard limit of a session; never shorter than the idle TTL. */
+export const DEFAULT_SESSION_ABSOLUTE_TTL_MS = 24 * 60 * 60 * 1_000;
 export const DEFAULT_SESSION_COOKIE_NAME = 'tracker_session';
 export const DEFAULT_AUTO_APPROVE_BLOCKLIST = 'unknown,various,various artists';
 export const DEFAULT_FILENAME_FORBIDDEN_CHARS = '/\\:*?"<>|';
@@ -205,6 +207,21 @@ export function loadConfig(env: Env = process.env): Config {
     throw new Error('Invalid FILENAME_FORBIDDEN_CHARS: NUL is not allowed');
   }
 
+  const sessionTtlMs = readInt(env, 'TRACKER_SESSION_TTL_MS', DEFAULT_SESSION_TTL_MS, 60_000, 7 * 24 * 3_600_000);
+  const sessionAbsoluteTtlMs = readInt(
+    env,
+    'TRACKER_SESSION_ABSOLUTE_TTL_MS',
+    Math.max(DEFAULT_SESSION_ABSOLUTE_TTL_MS, sessionTtlMs),
+    60_000,
+    30 * 24 * 3_600_000,
+  );
+  if (sessionAbsoluteTtlMs < sessionTtlMs) {
+    throw new Error(
+      `Invalid TRACKER_SESSION_ABSOLUTE_TTL_MS: must be at least TRACKER_SESSION_TTL_MS (${sessionTtlMs}), ` +
+        `got ${sessionAbsoluteTtlMs}`,
+    );
+  }
+
   return {
     mediaRoot: path.resolve(readString(env, 'MEDIA_ROOT') ?? DEFAULT_MEDIA_ROOT),
     trackerDbPath: path.resolve(readString(env, 'TRACKER_DB_PATH') ?? DEFAULT_TRACKER_DB_PATH),
@@ -222,7 +239,8 @@ export function loadConfig(env: Env = process.env): Config {
     unsafeAnonymous: readBoolean(env, 'UNSAFE_ANONYMOUS', false),
     adminPasswordHash,
     sessionSecret,
-    sessionTtlMs: readInt(env, 'TRACKER_SESSION_TTL_MS', DEFAULT_SESSION_TTL_MS, 60_000, 7 * 24 * 3_600_000),
+    sessionTtlMs,
+    sessionAbsoluteTtlMs,
     sessionCookieName,
     secureCookies: readBoolean(env, 'TRACKER_SECURE_COOKIES', false),
     autoApproveKnownArtists: readBoolean(env, 'AUTO_APPROVE_KNOWN_ARTISTS', true),

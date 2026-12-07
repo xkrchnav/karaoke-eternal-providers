@@ -419,17 +419,31 @@ test('UNSAFE_ANONYMOUS overrides configured credentials', async (t) => {
   assert.equal(queue.status, 200);
 });
 
-test('logout clears the session cookie', async (t) => {
+test('logout clears the session cookie and revokes the session', async (t) => {
   const h = await setup();
   t.after(() => h.close());
 
-  const cookie = await login(h);
+  const login = await fetch(`${h.baseUrl}/admin/api/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-requested-with': 'XMLHttpRequest' },
+    body: JSON.stringify({ username: 'admin', password: ADMIN_PASSWORD }),
+  });
+  const issued = login.headers.getSetCookie().find((value) => value.startsWith('tracker_session='));
+  assert.ok(issued !== undefined);
+  assert.match(issued, /Path=\/admin\/api(;|$)/);
+  assert.match(issued, /HttpOnly/);
+  assert.match(issued, /SameSite=Strict/);
+  const cookie = issued.split(';')[0] ?? '';
+
   const logout = await fetch(`${h.baseUrl}/admin/api/logout`, {
     method: 'POST',
     headers: { cookie, 'x-requested-with': 'XMLHttpRequest' },
   });
   assert.equal(logout.status, 200);
-  const cleared = logout.headers.getSetCookie().find((value) => value.startsWith('tracker_session='));
-  assert.ok(cleared !== undefined);
-  assert.match(cleared, /Expires=Thu, 01 Jan 1970/);
+  const cleared = logout.headers.getSetCookie().filter((value) => value.startsWith('tracker_session='));
+  assert.ok(cleared.some((value) => /Path=\/admin\/api(;|$)/.test(value) && /Expires=Thu, 01 Jan 1970/.test(value)));
+
+  // A copy of the old cookie no longer authenticates.
+  const replay = await fetch(`${h.baseUrl}/admin/api/me`, { headers: { cookie } });
+  assert.equal(replay.status, 401);
 });
